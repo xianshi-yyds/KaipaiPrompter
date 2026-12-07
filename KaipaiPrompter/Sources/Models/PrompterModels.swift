@@ -184,23 +184,23 @@ public struct BeautyParameters: Codable, Equatable, Sendable {
         isEnabled: true
     )
 
-    public var needsGPUPixelPass: Bool {
+    public var needsFaceLandmarks: Bool {
         guard isEnabled else { return false }
-        return skinSmoothing > 0.01
-            || skinWhitening > 0.01
-            || faceSlimming > 0.01
+        return faceSlimming > 0.01
             || eyeEnlarging > 0.01
+            || nasolabialRemoval > 0.01
+            || darkCircleRemoval > 0.01
             || lipstick > 0.01
             || blusher > 0.01
-            || clarity > 0.01
     }
 
     public var hasActiveAdjustments: Bool {
         guard isEnabled else { return false }
-        return needsGPUPixelPass
+        return skinSmoothing > 0.01
+            || skinWhitening > 0.01
             || rosyComplexion > 0.01
-            || nasolabialRemoval > 0.01
-            || darkCircleRemoval > 0.01
+            || clarity > 0.01
+            || needsFaceLandmarks
             || filterPreset != .original
     }
 }

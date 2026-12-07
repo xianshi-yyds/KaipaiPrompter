@@ -143,12 +143,12 @@ public struct BeautyFilterDrawerView: View {
 
                 Spacer()
 
-                Text("GPUPixel 106点")
+                Text("Metal 60fps 零拷贝")
                     .font(.system(size: 10, weight: .semibold))
-                    .foregroundColor(Color(red: 0.45, green: 0.85, blue: 1.0))
+                    .foregroundColor(Color(red: 0.45, green: 0.92, blue: 0.68))
                     .padding(.horizontal, 8)
                     .padding(.vertical, 3)
-                    .background(Capsule().fill(Color(red: 0.20, green: 0.48, blue: 0.96).opacity(0.22)))
+                    .background(Capsule().fill(Color(red: 0.14, green: 0.62, blue: 0.36).opacity(0.24)))
             }
 
             // 一键风格预设条

@@ -9,14 +9,12 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.9"
-    MARKETING_VERSION: "2.0.0"
-    CURRENT_PROJECT_VERSION: "4"
+    MARKETING_VERSION: "2.1.0"
+    CURRENT_PROJECT_VERSION: "5"
     IPHONEOS_DEPLOYMENT_TARGET: "16.0"
     TARGETED_DEVICE_FAMILY: "1"
     ENABLE_BITCODE: NO
     SWIFT_EMIT_LOC_STRINGS: NO
-    CLANG_CXX_LANGUAGE_STANDARD: "gnu++17"
-    CLANG_CXX_LIBRARY: "libc++"
 
 targets:
   KaipaiPrompter:
@@ -25,13 +23,6 @@ targets:
     sources:
       - path: KaipaiPrompter/Sources
       - path: KaipaiPrompter/Resources/Assets.xcassets
-    dependencies:
-      - framework: ThirdParty/gpupixel/lib/gpupixel.framework
-        embed: true
-        codeSign: false
-      - sdk: OpenGLES.framework
-      - sdk: CoreML.framework
-      - sdk: libc++.tbd
     info:
       path: KaipaiPrompter/Resources/Info.plist
       properties:
@@ -67,14 +58,6 @@ targets:
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         CODE_SIGN_STYLE: Automatic
         GENERATE_INFOPLIST_FILE: NO
-        SWIFT_OBJC_BRIDGING_HEADER: KaipaiPrompter/Sources/Bridge/KaipaiPrompter-Bridging-Header.h
-        HEADER_SEARCH_PATHS:
-          - "$(inherited)"
-          - "$(PROJECT_DIR)/ThirdParty/gpupixel/include"
-          - "$(PROJECT_DIR)/ThirdParty/gpupixel/lib/gpupixel.framework/Headers"
-        FRAMEWORK_SEARCH_PATHS:
-          - "$(inherited)"
-          - "$(PROJECT_DIR)/ThirdParty/gpupixel/lib"
         LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/Frameworks"
 
 schemes:

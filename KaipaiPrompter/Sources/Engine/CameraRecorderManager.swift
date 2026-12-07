@@ -1,5 +1,4 @@
 import AVFoundation
-import CoreImage
 import CoreMedia
 import CoreVideo
 import Foundation
@@ -7,10 +6,10 @@ import Metal
 import Photos
 import UIKit
 
-/// 统一管理：
+/// 统一管理 (v2.1 零拷贝 Metal 满帧架构)：
 /// 1. 单一 `AVCaptureSession` 同时驱动前置/后置相机取景与麦克风采集；
-/// 2. 实时 GPU `CoreImage + Metal` 自然美颜渲染（供 `MTKView` 60fps 零拷贝预览）；
-/// 3. `AVAssetWriter` 纯净美颜录像（只把美颜后的画面与人声写入 MP4，悬浮提词卡片绝不入画）；
+/// 2. 100% 原生 Metal 零拷贝单 Pass 美颜引擎（2ms 级实时磨皮/美白/瘦脸/大眼/去法令纹/淡黑眼圈/口红/腮红/滤镜）；
+/// 3. `AVAssetWriter` 直接编码同一份 GPU 美颜 `CVPixelBuffer` 写入纯净 MP4（0 字节拷贝，悬浮提词框绝不入画）；
 /// 4. 将同一路麦克风 `CMSampleBuffer` 无缝分流给 `VoicePrompterTracker`，彻底杜绝录像与语音识别抢麦克风。
 public final class CameraRecorderManager: NSObject, ObservableObject {
 
@@ -31,8 +30,9 @@ public final class CameraRecorderManager: NSObject, ObservableObject {
 
     @Published public var beautyParams: BeautyParameters = .naturalDefault {
         didSet {
-            beautyEngine.parameters = beautyParams
-            syncGPUPixelParameters(params: beautyParams)
+            if !isBypassingBeauty {
+                beautyEngine.parameters = beautyParams
+            }
         }
     }
 
@@ -45,20 +45,7 @@ public final class CameraRecorderManager: NSObject, ObservableObject {
             beautyEngine.parameters = temp
         } else {
             beautyEngine.parameters = beautyParams
-            syncGPUPixelParameters(params: beautyParams)
         }
-    }
-
-    private func syncGPUPixelParameters(params: BeautyParameters) {
-        gpuPixelBridge.updateSmooth(
-            Float(params.skinSmoothing),
-            whiten: Float(params.skinWhitening),
-            sharpen: Float(params.clarity),
-            faceSlim: Float(params.faceSlimming),
-            eyeEnlarge: Float(params.eyeEnlarging),
-            lipstick: Float(params.lipstick),
-            blusher: Float(params.blusher)
-        )
     }
 
     @Published public private(set) var isRecording: Bool = false
@@ -66,17 +53,15 @@ public final class CameraRecorderManager: NSObject, ObservableObject {
     @Published public private(set) var lastSavedThumbnail: UIImage?
     @Published public var statusToastMessage: String?
 
-    // MARK: - Shared GPU & Filter Objects
+    // MARK: - Shared Zero-Copy Metal Objects
 
     public let metalDevice: MTLDevice?
     public let metalCommandQueue: MTLCommandQueue?
-    public let ciContext: CIContext
-    public let beautyEngine = BeautyFilterEngine(initial: .naturalDefault)
-    private let gpuPixelBridge = GPUPixelBeautyBridge()
+    public let beautyEngine: BeautyFilterEngine
     private var isBypassingBeauty: Bool = false
 
-    /// 供 `MetalCameraPreview` 订阅最新美颜帧（在 `videoQueue` 回调，内部直推 `MTKView`）
-    public var onPreviewImage: ((CIImage) -> Void)?
+    /// 供 `MetalCameraPreview` 订阅最新零拷贝美颜纹理帧
+    public var onPreviewFrame: ((RenderedBeautyFrame) -> Void)?
 
     /// 供 `VoicePrompterTracker` 订阅同一路麦克风音频帧
     public var onAudioSampleBuffer: ((CMSampleBuffer) -> Void)?
@@ -106,31 +91,22 @@ public final class CameraRecorderManager: NSObject, ObservableObject {
     private var recordingStartPTS: CMTime = .invalid
     private var currentOutputURL: URL?
     private var recordingTimer: Timer?
+    private var pendingAudioSettings: [String: Any]?
+    private var pendingIs4K: Bool = false
 
     // MARK: - Init
 
     public override init() {
         let device = MTLCreateSystemDefaultDevice()
-        self.metalDevice = device
         let queue = device?.makeCommandQueue()
+        self.metalDevice = device
         self.metalCommandQueue = queue
-
-        let sRGB = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
-        if let queue = queue {
-            self.ciContext = CIContext(mtlCommandQueue: queue, options: [
-                .workingColorSpace: sRGB,
-                .outputColorSpace: sRGB,
-                .cacheIntermediates: false
-            ])
-        } else {
-            self.ciContext = CIContext(options: [
-                .workingColorSpace: sRGB,
-                .cacheIntermediates: false
-            ])
-        }
+        self.beautyEngine = BeautyFilterEngine(
+            device: device,
+            commandQueue: queue,
+            initial: .naturalDefault
+        )
         super.init()
-        beautyEngine.parameters = beautyParams
-        syncGPUPixelParameters(params: beautyParams)
     }
 
     // MARK: - Lifecycle & Permissions
@@ -203,9 +179,7 @@ public final class CameraRecorderManager: NSObject, ObservableObject {
                 options: [.defaultToSpeaker, .allowBluetooth, .allowBluetoothA2DP]
             )
             try audioSession.setActive(true, options: .notifyOthersOnDeactivation)
-        } catch {
-            // 保持静默降级，不阻断画面预览
-        }
+        } catch {}
     }
 
     private func configureCaptureSessionLocked(includeAudio: Bool) {
@@ -214,7 +188,6 @@ public final class CameraRecorderManager: NSObject, ObservableObject {
 
         applySessionPresetLocked(resolutionPreset)
 
-        // 1. 视频输入
         if let oldVideo = currentVideoInput {
             captureSession.removeInput(oldVideo)
             currentVideoInput = nil
@@ -227,7 +200,6 @@ public final class CameraRecorderManager: NSObject, ObservableObject {
             configureDefaultDeviceParameters(cameraDevice, position: cameraPosition)
         }
 
-        // 2. 音频输入（录像与语音跟随共用）
         if includeAudio && currentAudioInput == nil {
             if let audioDevice = AVCaptureDevice.default(for: .audio),
                let audioInput = try? AVCaptureDeviceInput(device: audioDevice),
@@ -237,7 +209,6 @@ public final class CameraRecorderManager: NSObject, ObservableObject {
             }
         }
 
-        // 3. 视频帧输出 (32BGRA 供 CoreImage/Metal 零转换渲染)
         videoDataOutput.videoSettings = [
             kCVPixelBufferPixelFormatTypeKey as String: Int(kCVPixelFormatType_32BGRA)
         ]
@@ -248,7 +219,6 @@ public final class CameraRecorderManager: NSObject, ObservableObject {
             captureSession.addOutput(videoDataOutput)
         }
 
-        // 4. 音频帧输出
         if includeAudio {
             audioDataOutput.setSampleBufferDelegate(self, queue: audioQueue)
             if !captureSession.outputs.contains(audioDataOutput),
@@ -328,7 +298,7 @@ public final class CameraRecorderManager: NSObject, ObservableObject {
         }
     }
 
-    // MARK: - Camera Controls (Flip / Resolution / Zoom / Exposure / Focus)
+    // MARK: - Camera Controls
 
     public func flipCamera() {
         guard !isRecording else {
@@ -387,7 +357,6 @@ public final class CameraRecorderManager: NSObject, ObservableObject {
         }
     }
 
-    /// 切换右侧 0.5x（广角显脸小）与 1.0x（标准人像）视角
     public func toggleZoomPreset() {
         let targetWide = !isWideZoomSelected
         sessionQueue.async { [weak self] in
@@ -406,7 +375,6 @@ public final class CameraRecorderManager: NSObject, ObservableObject {
         let label: String
 
         if !switchOvers.isEmpty {
-            // 后置多摄虚拟镜头：1.0 为超广角(0.5x)，首个 switchOver (通常 2.0) 为主摄(1x)
             if wideMode {
                 targetFactor = device.minAvailableVideoZoomFactor
                 label = "0.5x"
@@ -415,7 +383,6 @@ public final class CameraRecorderManager: NSObject, ObservableObject {
                 label = "1x"
             }
         } else {
-            // 前置自拍镜头：1.0 为满画幅大广角（头肩自然显脸小，对应开拍 0.5x 广角视角），1.28 为标准半身近景
             if wideMode {
                 targetFactor = device.minAvailableVideoZoomFactor
                 label = "0.5x"
@@ -447,11 +414,9 @@ public final class CameraRecorderManager: NSObject, ObservableObject {
         }
     }
 
-    /// 点击画面自动对焦与测光（normalizedPoint: 0...1 屏幕归一化坐标）
     public func focusAndExpose(at normalizedPoint: CGPoint) {
         sessionQueue.async { [weak self] in
             guard let self = self, let device = self.currentVideoInput?.device else { return }
-            // 竖屏前置镜像下转换到传感器焦点坐标
             let deviceX = max(0, min(1, normalizedPoint.y))
             let deviceY = self.cameraPosition == .front
                 ? max(0, min(1, normalizedPoint.x))
@@ -473,7 +438,7 @@ public final class CameraRecorderManager: NSObject, ObservableObject {
         }
     }
 
-    // MARK: - Pure Beautified Video Recording (No Teleprompter UI in Saved Video!)
+    // MARK: - Zero-Copy Clean Beautified Video Recording
 
     public func toggleRecording() {
         if isRecording {
@@ -526,9 +491,6 @@ public final class CameraRecorderManager: NSObject, ObservableObject {
         }
     }
 
-    private var pendingAudioSettings: [String: Any]?
-    private var pendingIs4K: Bool = false
-
     public func stopRecording() {
         guard isRecording else { return }
         stopDurationTimer()
@@ -576,7 +538,6 @@ public final class CameraRecorderManager: NSObject, ObservableObject {
         currentOutputURL = nil
     }
 
-    /// 在收到第一帧真实美颜视频尺寸时惰性初始化 `AVAssetWriter`，确保宽高 100% 匹配且无首帧黑屏
     private func setupAssetWriterIfNeededLocked(width: Int, height: Int, firstVideoPTS: CMTime) -> Bool {
         if hasStartedWriterSession {
             return assetWriter?.status == .writing
@@ -607,8 +568,7 @@ public final class CameraRecorderManager: NSObject, ObservableObject {
                 kCVPixelBufferPixelFormatTypeKey as String: Int(kCVPixelFormatType_32BGRA),
                 kCVPixelBufferWidthKey as String: evenWidth,
                 kCVPixelBufferHeightKey as String: evenHeight,
-                kCVPixelBufferMetalCompatibilityKey as String: true,
-                kCVPixelBufferCGImageCompatibilityKey as String: true
+                kCVPixelBufferMetalCompatibilityKey as String: true
             ]
             let adaptor = AVAssetWriterInputPixelBufferAdaptor(
                 assetWriterInput: vInput,
@@ -644,7 +604,6 @@ public final class CameraRecorderManager: NSObject, ObservableObject {
     }
 
     private func saveRecordedVideoToPhotos(fileURL: URL) {
-        // 先生成缩略图供左下角展示
         let asset = AVURLAsset(url: fileURL)
         let generator = AVAssetImageGenerator(asset: asset)
         generator.appliesPreferredTrackTransform = true
@@ -721,59 +680,35 @@ extension CameraRecorderManager: AVCaptureVideoDataOutputSampleBufferDelegate, A
     private func handleVideoSampleBuffer(_ sampleBuffer: CMSampleBuffer) {
         guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
         let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
-
-        let activeParams = beautyEngine.parameters
-        let beautifiedImage: CIImage
-
-        if !isBypassingBeauty && activeParams.isEnabled && activeParams.needsGPUPixelPass,
-           let gpOutput = gpuPixelBridge.processPixelBuffer(pixelBuffer) {
-            // 双引擎链路：GPUPixel (106点瘦脸/大眼/口红/腮红 + 高反差磨皮美白) -> Vision/Metal (去法令纹/淡黑眼圈/色彩滤镜)
-            beautifiedImage = beautyEngine.processPostGPUPixel(gpOutput)
-        } else {
-            let rawImage = CIImage(cvPixelBuffer: pixelBuffer)
-            beautifiedImage = beautyEngine.process(rawImage)
-        }
-
-        // 1. 推送实时美颜画面到 MTKView 屏幕预览
-        onPreviewImage?(beautifiedImage)
-
-        // 2. 若正在录像，把同一帧纯净美颜画面（不含任何 UI 提词文字）编码写入 MP4
-        let extent = beautifiedImage.extent
-        let frameWidth = Int(extent.width)
-        let frameHeight = Int(extent.height)
+        let frameWidth = CVPixelBufferGetWidth(pixelBuffer)
+        let frameHeight = CVPixelBufferGetHeight(pixelBuffer)
         guard frameWidth > 0, frameHeight > 0 else { return }
 
-        writerQueue.async { [weak self] in
-            guard let self = self, self.isWritingActive else { return }
-            guard self.setupAssetWriterIfNeededLocked(width: frameWidth, height: frameHeight, firstVideoPTS: pts) else {
-                return
+        // 单 Pass 零拷贝 Metal 美颜（GPU 完成后异步通知录像器，预览端无需等待直接顺排上屏！）
+        let rendered = beautyEngine.processPixelBuffer(pixelBuffer) { [weak self] completedPixelBuffer in
+            guard let self = self else { return }
+            self.writerQueue.async { [weak self] in
+                guard let self = self, self.isWritingActive else { return }
+                guard self.setupAssetWriterIfNeededLocked(width: frameWidth, height: frameHeight, firstVideoPTS: pts) else {
+                    return
+                }
+                guard let vInput = self.videoWriterInput,
+                      let adaptor = self.pixelBufferAdaptor,
+                      vInput.isReadyForMoreMediaData else {
+                    return
+                }
+                adaptor.append(completedPixelBuffer, withPresentationTime: pts)
             }
-            guard let vInput = self.videoWriterInput,
-                  let adaptor = self.pixelBufferAdaptor,
-                  vInput.isReadyForMoreMediaData,
-                  let pool = adaptor.pixelBufferPool else {
-                return
-            }
+        }
 
-            var outputBufferOpt: CVPixelBuffer?
-            let status = CVPixelBufferPoolCreatePixelBuffer(nil, pool, &outputBufferOpt)
-            guard status == kCVReturnSuccess, let outputBuffer = outputBufferOpt else { return }
-
-            self.ciContext.render(
-                beautifiedImage,
-                to: outputBuffer,
-                bounds: extent,
-                colorSpace: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
-            )
-            adaptor.append(outputBuffer, withPresentationTime: pts)
+        if let frame = rendered {
+            onPreviewFrame?(frame)
         }
     }
 
     private func handleAudioSampleBuffer(_ sampleBuffer: CMSampleBuffer) {
-        // 1. 实时分流给本地语音跟随引擎
         onAudioSampleBuffer?(sampleBuffer)
 
-        // 2. 若正在录像且首帧视频已落盘，同步写入视频音轨
         let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
         writerQueue.async { [weak self] in
             guard let self = self,
