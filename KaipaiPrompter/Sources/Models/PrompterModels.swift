@@ -71,17 +71,25 @@ public enum ColorFilterPreset: String, CaseIterable, Codable, Identifiable, Send
 // MARK: - 实时自然美颜参数
 
 public struct BeautyParameters: Codable, Equatable, Sendable {
-    /// 磨皮柔肤 (0.0 ... 1.0)
+    /// GPUPixel 高反差磨皮柔肤 (0.0 ... 1.0)
     public var skinSmoothing: Double
-    /// 美白提亮 (0.0 ... 1.0)
+    /// GPUPixel 肤色查找表美白 (0.0 ... 1.0)
     public var skinWhitening: Double
+    /// GPUPixel 106点 AI 瘦脸 (0.0 ... 1.0)
+    public var faceSlimming: Double
+    /// GPUPixel 106点 AI 大眼 (0.0 ... 1.0)
+    public var eyeEnlarging: Double
+    /// GPUPixel 106点自然口红 (0.0 ... 1.0)
+    public var lipstick: Double
+    /// GPUPixel 106点元气腮红 (0.0 ... 1.0)
+    public var blusher: Double
     /// 红润气色 (0.0 ... 1.0)
     public var rosyComplexion: Double
     /// AI 去法令纹 (0.0 ... 1.0，基于 Vision 人脸鼻翼-嘴角区域定位柔化提亮)
     public var nasolabialRemoval: Double
     /// AI 淡化黑眼圈/泪沟 (0.0 ... 1.0，基于 Vision 眼下区域定位提亮)
     public var darkCircleRemoval: Double
-    /// 五官清晰度 (0.0 ... 1.0)
+    /// 五官清晰锐化 (0.0 ... 1.0)
     public var clarity: Double
     /// 叠加色彩滤镜
     public var filterPreset: ColorFilterPreset
@@ -89,17 +97,25 @@ public struct BeautyParameters: Codable, Equatable, Sendable {
     public var isEnabled: Bool
 
     public init(
-        skinSmoothing: Double = 0.52,
-        skinWhitening: Double = 0.34,
-        rosyComplexion: Double = 0.22,
-        nasolabialRemoval: Double = 0.55,
-        darkCircleRemoval: Double = 0.35,
-        clarity: Double = 0.28,
+        skinSmoothing: Double = 0.56,
+        skinWhitening: Double = 0.36,
+        faceSlimming: Double = 0.38,
+        eyeEnlarging: Double = 0.24,
+        lipstick: Double = 0.16,
+        blusher: Double = 0.14,
+        rosyComplexion: Double = 0.18,
+        nasolabialRemoval: Double = 0.58,
+        darkCircleRemoval: Double = 0.38,
+        clarity: Double = 0.30,
         filterPreset: ColorFilterPreset = .cleanNatural,
         isEnabled: Bool = true
     ) {
         self.skinSmoothing = skinSmoothing
         self.skinWhitening = skinWhitening
+        self.faceSlimming = faceSlimming
+        self.eyeEnlarging = eyeEnlarging
+        self.lipstick = lipstick
+        self.blusher = blusher
         self.rosyComplexion = rosyComplexion
         self.nasolabialRemoval = nasolabialRemoval
         self.darkCircleRemoval = darkCircleRemoval
@@ -111,6 +127,10 @@ public struct BeautyParameters: Codable, Equatable, Sendable {
     public static let off = BeautyParameters(
         skinSmoothing: 0,
         skinWhitening: 0,
+        faceSlimming: 0,
+        eyeEnlarging: 0,
+        lipstick: 0,
+        blusher: 0,
         rosyComplexion: 0,
         nasolabialRemoval: 0,
         darkCircleRemoval: 0,
@@ -120,46 +140,67 @@ public struct BeautyParameters: Codable, Equatable, Sendable {
     )
 
     public static let naturalDefault = BeautyParameters(
-        skinSmoothing: 0.52,
-        skinWhitening: 0.34,
-        rosyComplexion: 0.22,
-        nasolabialRemoval: 0.55,
-        darkCircleRemoval: 0.35,
-        clarity: 0.28,
+        skinSmoothing: 0.56,
+        skinWhitening: 0.36,
+        faceSlimming: 0.38,
+        eyeEnlarging: 0.24,
+        lipstick: 0.16,
+        blusher: 0.14,
+        rosyComplexion: 0.18,
+        nasolabialRemoval: 0.58,
+        darkCircleRemoval: 0.38,
+        clarity: 0.30,
         filterPreset: .cleanNatural,
         isEnabled: true
     )
 
     public static let goddessPreset = BeautyParameters(
-        skinSmoothing: 0.68,
-        skinWhitening: 0.48,
-        rosyComplexion: 0.32,
+        skinSmoothing: 0.72,
+        skinWhitening: 0.52,
+        faceSlimming: 0.58,
+        eyeEnlarging: 0.42,
+        lipstick: 0.36,
+        blusher: 0.28,
+        rosyComplexion: 0.24,
         nasolabialRemoval: 0.72,
         darkCircleRemoval: 0.52,
-        clarity: 0.30,
+        clarity: 0.35,
         filterPreset: .coolPorcelain,
         isEnabled: true
     )
 
     public static let crispCreatorPreset = BeautyParameters(
-        skinSmoothing: 0.36,
-        skinWhitening: 0.20,
-        rosyComplexion: 0.14,
-        nasolabialRemoval: 0.45,
-        darkCircleRemoval: 0.30,
-        clarity: 0.38,
+        skinSmoothing: 0.40,
+        skinWhitening: 0.22,
+        faceSlimming: 0.28,
+        eyeEnlarging: 0.12,
+        lipstick: 0.06,
+        blusher: 0.05,
+        rosyComplexion: 0.12,
+        nasolabialRemoval: 0.48,
+        darkCircleRemoval: 0.32,
+        clarity: 0.42,
         filterPreset: .studioCinema,
         isEnabled: true
     )
 
-    public var hasActiveAdjustments: Bool {
+    public var needsGPUPixelPass: Bool {
         guard isEnabled else { return false }
         return skinSmoothing > 0.01
             || skinWhitening > 0.01
+            || faceSlimming > 0.01
+            || eyeEnlarging > 0.01
+            || lipstick > 0.01
+            || blusher > 0.01
+            || clarity > 0.01
+    }
+
+    public var hasActiveAdjustments: Bool {
+        guard isEnabled else { return false }
+        return needsGPUPixelPass
             || rosyComplexion > 0.01
             || nasolabialRemoval > 0.01
             || darkCircleRemoval > 0.01
-            || clarity > 0.01
             || filterPreset != .original
     }
 }

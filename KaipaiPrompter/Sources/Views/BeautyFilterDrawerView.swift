@@ -8,13 +8,21 @@ public enum StudioDrawerTab: String, CaseIterable, Identifiable {
     public var id: String { rawValue }
 }
 
-/// 底部半透明毛玻璃美颜 / 滤镜 / 画面调节面板
+public enum BeautySubSection: String, CaseIterable, Identifiable {
+    case skin = "美肤 · 去纹"
+    case reshapeMakeup = "瘦脸 · 美妆"
+
+    public var id: String { rawValue }
+}
+
+/// 底部半透明毛玻璃美颜（GPUPixel 106点 + Vision AI 去法令纹）/ 滤镜 / 画面调节面板
 public struct BeautyFilterDrawerView: View {
     @ObservedObject public var cameraManager: CameraRecorderManager
     @Binding public var activeTab: StudioDrawerTab
     public var onDismiss: () -> Void
 
     @State private var isPressingCompare: Bool = false
+    @State private var beautySubSection: BeautySubSection = .skin
 
     public init(
         cameraManager: CameraRecorderManager,
@@ -105,10 +113,44 @@ public struct BeautyFilterDrawerView: View {
         )
     }
 
-    // MARK: - Tab 1: 自然质感美颜面板
+    // MARK: - Tab 1: GPUPixel 106点商业级美肤 + 美型美妆面板
 
     private var beautySlidersContent: some View {
         VStack(spacing: 10) {
+            // 顶排：一键风格预设 + 子分区切换（美肤去纹 / 瘦脸美妆）
+            HStack(spacing: 8) {
+                ForEach(BeautySubSection.allCases) { sec in
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.16)) {
+                            beautySubSection = sec
+                        }
+                    } label: {
+                        Text(sec.rawValue)
+                            .font(.system(size: 12, weight: beautySubSection == sec ? .bold : .medium))
+                            .foregroundColor(beautySubSection == sec ? .black : .white.opacity(0.85))
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 5)
+                            .background(
+                                Capsule().fill(
+                                    beautySubSection == sec
+                                        ? Color(red: 0.88, green: 0.93, blue: 1.0)
+                                        : Color.white.opacity(0.12)
+                                )
+                            )
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                Spacer()
+
+                Text("GPUPixel 106点")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundColor(Color(red: 0.45, green: 0.85, blue: 1.0))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(Capsule().fill(Color(red: 0.20, green: 0.48, blue: 0.96).opacity(0.22)))
+            }
+
             // 一键风格预设条
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 10) {
@@ -121,77 +163,127 @@ public struct BeautyFilterDrawerView: View {
 
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(spacing: 10) {
-                    beautySliderRow(
-                        title: "磨皮柔肤",
-                        icon: "sparkles",
-                        value: Binding(
-                            get: { cameraManager.beautyParams.skinSmoothing },
-                            set: {
-                                cameraManager.beautyParams.isEnabled = true
-                                cameraManager.beautyParams.skinSmoothing = $0
-                            }
+                    if beautySubSection == .skin {
+                        beautySliderRow(
+                            title: "磨皮柔肤",
+                            icon: "sparkles",
+                            value: Binding(
+                                get: { cameraManager.beautyParams.skinSmoothing },
+                                set: {
+                                    cameraManager.beautyParams.isEnabled = true
+                                    cameraManager.beautyParams.skinSmoothing = $0
+                                }
+                            )
                         )
-                    )
 
-                    beautySliderRow(
-                        title: "去法令纹",
-                        icon: "face.smiling",
-                        value: Binding(
-                            get: { cameraManager.beautyParams.nasolabialRemoval },
-                            set: {
-                                cameraManager.beautyParams.isEnabled = true
-                                cameraManager.beautyParams.nasolabialRemoval = $0
-                            }
+                        beautySliderRow(
+                            title: "去法令纹",
+                            icon: "face.smiling",
+                            value: Binding(
+                                get: { cameraManager.beautyParams.nasolabialRemoval },
+                                set: {
+                                    cameraManager.beautyParams.isEnabled = true
+                                    cameraManager.beautyParams.nasolabialRemoval = $0
+                                }
+                            )
                         )
-                    )
 
-                    beautySliderRow(
-                        title: "淡黑眼圈",
-                        icon: "eye",
-                        value: Binding(
-                            get: { cameraManager.beautyParams.darkCircleRemoval },
-                            set: {
-                                cameraManager.beautyParams.isEnabled = true
-                                cameraManager.beautyParams.darkCircleRemoval = $0
-                            }
+                        beautySliderRow(
+                            title: "淡黑眼圈",
+                            icon: "eye",
+                            value: Binding(
+                                get: { cameraManager.beautyParams.darkCircleRemoval },
+                                set: {
+                                    cameraManager.beautyParams.isEnabled = true
+                                    cameraManager.beautyParams.darkCircleRemoval = $0
+                                }
+                            )
                         )
-                    )
 
-                    beautySliderRow(
-                        title: "美白提亮",
-                        icon: "sun.max",
-                        value: Binding(
-                            get: { cameraManager.beautyParams.skinWhitening },
-                            set: {
-                                cameraManager.beautyParams.isEnabled = true
-                                cameraManager.beautyParams.skinWhitening = $0
-                            }
+                        beautySliderRow(
+                            title: "美白提亮",
+                            icon: "sun.max",
+                            value: Binding(
+                                get: { cameraManager.beautyParams.skinWhitening },
+                                set: {
+                                    cameraManager.beautyParams.isEnabled = true
+                                    cameraManager.beautyParams.skinWhitening = $0
+                                }
+                            )
                         )
-                    )
 
-                    beautySliderRow(
-                        title: "红润气色",
-                        icon: "drop.fill",
-                        value: Binding(
-                            get: { cameraManager.beautyParams.rosyComplexion },
-                            set: {
-                                cameraManager.beautyParams.isEnabled = true
-                                cameraManager.beautyParams.rosyComplexion = $0
-                            }
+                        beautySliderRow(
+                            title: "红润气色",
+                            icon: "drop.fill",
+                            value: Binding(
+                                get: { cameraManager.beautyParams.rosyComplexion },
+                                set: {
+                                    cameraManager.beautyParams.isEnabled = true
+                                    cameraManager.beautyParams.rosyComplexion = $0
+                                }
+                            )
                         )
-                    )
 
-                    beautySliderRow(
-                        title: "五官清晰",
-                        icon: "viewfinder",
-                        value: Binding(
-                            get: { cameraManager.beautyParams.clarity },
-                            set: {
-                                cameraManager.beautyParams.isEnabled = true
-                                cameraManager.beautyParams.clarity = $0
-                            }
+                        beautySliderRow(
+                            title: "五官清晰",
+                            icon: "viewfinder",
+                            value: Binding(
+                                get: { cameraManager.beautyParams.clarity },
+                                set: {
+                                    cameraManager.beautyParams.isEnabled = true
+                                    cameraManager.beautyParams.clarity = $0
+                                }
+                            )
                         )
-                    )
+                    } else {
+                        beautySliderRow(
+                            title: "AI 瘦脸",
+                            icon: "face.dashed",
+                            value: Binding(
+                                get: { cameraManager.beautyParams.faceSlimming },
+                                set: {
+                                    cameraManager.beautyParams.isEnabled = true
+                                    cameraManager.beautyParams.faceSlimming = $0
+                                }
+                            )
+                        )
+
+                        beautySliderRow(
+                            title: "AI 大眼",
+                            icon: "eye.circle",
+                            value: Binding(
+                                get: { cameraManager.beautyParams.eyeEnlarging },
+                                set: {
+                                    cameraManager.beautyParams.isEnabled = true
+                                    cameraManager.beautyParams.eyeEnlarging = $0
+                                }
+                            )
+                        )
+
+                        beautySliderRow(
+                            title: "自然口红",
+                            icon: "mouth",
+                            value: Binding(
+                                get: { cameraManager.beautyParams.lipstick },
+                                set: {
+                                    cameraManager.beautyParams.isEnabled = true
+                                    cameraManager.beautyParams.lipstick = $0
+                                }
+                            )
+                        )
+
+                        beautySliderRow(
+                            title: "元气腮红",
+                            icon: "heart.circle",
+                            value: Binding(
+                                get: { cameraManager.beautyParams.blusher },
+                                set: {
+                                    cameraManager.beautyParams.isEnabled = true
+                                    cameraManager.beautyParams.blusher = $0
+                                }
+                            )
+                        )
+                    }
                 }
             }
             .frame(maxHeight: 225)

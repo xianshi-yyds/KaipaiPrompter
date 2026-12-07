@@ -7,3 +7,6 @@ Payload/
 xcuserdata/
 *.xcscmblueprint
 .DS_Store
+
+# Downloaded Third-Party Frameworks (auto-fetched in GitHub Actions)
+ThirdParty/

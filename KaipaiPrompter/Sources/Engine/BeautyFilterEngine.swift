@@ -70,7 +70,79 @@ public final class BeautyFilterEngine: @unchecked Sendable {
         self._parameters = initial
     }
 
-    /// 对单帧 CIImage 施加实时美颜、AI 去法令纹/淡黑眼圈与滤镜链，保持原图 extent 尺寸与方向不变。
+    /// 在 GPUPixel 已完成高反差磨皮、肤色查找表美白、瘦脸、大眼、口红与腮红的基础上，
+    /// 仅叠加 AI 去法令纹、淡黑眼圈、红润气色与 6 款口播质感滤镜，避免重复磨皮发糊。
+    public func processPostGPUPixel(_ gpImage: CIImage) -> CIImage {
+        let params = self.parameters
+        guard params.isEnabled else { return gpImage }
+
+        let extent = gpImage.extent
+        guard !extent.isEmpty, !extent.isInfinite else { return gpImage }
+
+        let needsFaceRetouch = params.nasolabialRemoval > 0.01 || params.darkCircleRemoval > 0.01
+        if needsFaceRetouch {
+            scheduleFaceLandmarkTrackingIfNeeded(for: gpImage)
+        }
+
+        var working = gpImage
+
+        // 1. AI 区域精准去法令纹 & 淡化黑眼圈
+        if needsFaceRetouch, let zones = currentFreshFaceZones() {
+            if params.nasolabialRemoval > 0.01 {
+                working = applyLocalizedShadowLift(
+                    to: working,
+                    extent: extent,
+                    normalizedPoints: zones.leftNasolabialPoints + zones.rightNasolabialPoints,
+                    brushRadiusPx: max(14.0, extent.width * zones.faceWidthNormalized * 0.068),
+                    strength: params.nasolabialRemoval,
+                    blurFactor: 1.0,
+                    evBoost: 0.28,
+                    shadowLift: 0.65
+                )
+            }
+
+            if params.darkCircleRemoval > 0.01 {
+                working = applyLocalizedShadowLift(
+                    to: working,
+                    extent: extent,
+                    normalizedPoints: zones.leftUnderEyePoints + zones.rightUnderEyePoints,
+                    brushRadiusPx: max(12.0, extent.width * zones.faceWidthNormalized * 0.056),
+                    strength: params.darkCircleRemoval,
+                    blurFactor: 0.85,
+                    evBoost: 0.24,
+                    shadowLift: 0.58
+                )
+            }
+        }
+
+        // 2. 红润气色微调
+        let rosy = max(0.0, min(1.0, params.rosyComplexion))
+        if rosy > 0.01 {
+            let temp = CIFilter.temperatureAndTint()
+            temp.inputImage = working
+            temp.neutral = CIVector(x: 6500, y: 0)
+            temp.targetNeutral = CIVector(
+                x: 6500 - CGFloat(rosy * 260),
+                y: CGFloat(-rosy * 16)
+            )
+            if let tempOut = temp.outputImage?.cropped(to: extent) {
+                working = tempOut
+            }
+
+            let vib = CIFilter.vibrance()
+            vib.inputImage = working
+            vib.amount = Float(rosy * 0.24)
+            if let vibOut = vib.outputImage?.cropped(to: extent) {
+                working = vibOut
+            }
+        }
+
+        // 3. 6 款口播色彩滤镜
+        working = applyColorPreset(params.filterPreset, to: working, extent: extent)
+        return working
+    }
+
+    /// 兜底全原生 CoreImage 管线（当 GPUPixel 暂时退后台或不可用时无缝接管，确保预览不黑屏）。
     public func process(_ inputImage: CIImage) -> CIImage {
         let params = self.parameters
         guard params.isEnabled, params.hasActiveAdjustments else {

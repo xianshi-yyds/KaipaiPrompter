@@ -1,4 +1,4 @@
-name: Build Unsigned IPA (全能签直装包)
+name: Build Unsigned IPA (全能签直装包 · GPUPixel 引擎)
 
 on:
   push:
@@ -16,14 +16,25 @@ jobs:
       - name: 1. Checkout Source
         uses: actions/checkout@v4
 
-      - name: 2. Install XcodeGen & Generate Project
+      - name: 2. Fetch Official GPUPixel v1.3.1 iOS arm64 Framework
+        run: |
+          rm -rf ThirdParty/gpupixel
+          mkdir -p ThirdParty/gpupixel
+          curl -fL --retry 3 "https://github.com/pixpark/gpupixel/releases/download/v1.3.1/gpupixel_ios_arm64.zip" -o gpupixel_ios_arm64.zip
+          unzip -qo gpupixel_ios_arm64.zip -d ThirdParty/gpupixel
+          rm -f gpupixel_ios_arm64.zip
+          # 移除第三方框架旧签名目录，确保手机全能签可以干净重签整个包与内嵌框架
+          rm -rf ThirdParty/gpupixel/lib/gpupixel.framework/_CodeSignature
+          ls -la ThirdParty/gpupixel/lib/gpupixel.framework
+
+      - name: 3. Install XcodeGen & Generate Project
         run: |
           if ! command -v xcodegen >/dev/null 2>&1; then
             brew install xcodegen
           fi
           xcodegen generate
 
-      - name: 3. Build Release App (Unsigned arm64 for 全能签 / ESign / Feather)
+      - name: 4. Build Release App (Unsigned arm64 for 全能签 / ESign / Feather)
         run: |
           xcodebuild clean build \
             -project KaipaiPrompter.xcodeproj \
@@ -38,7 +49,7 @@ jobs:
             CODE_SIGN_IDENTITY="" \
             AD_HOC_CODE_SIGNING_ALLOWED=NO
 
-      - name: 4. Package Standard Payload IPA
+      - name: 5. Package Standard Payload IPA & Verify Embedded GPUPixel Models
         run: |
           APP_PATH=$(find "$(pwd)/build/DerivedData" -name "KaipaiPrompter.app" -type d | head -n 1)
           if [ -z "$APP_PATH" ]; then
@@ -46,6 +57,13 @@ jobs:
             exit 1
           fi
           echo "Found built app: $APP_PATH"
+
+          # 验证 GPUPixel 动态库及 106 点人脸模型与美妆贴图已完整嵌入
+          test -f "$APP_PATH/Frameworks/gpupixel.framework/gpupixel"
+          test -f "$APP_PATH/Frameworks/gpupixel.framework/models/face_det.mars_model"
+          test -f "$APP_PATH/Frameworks/gpupixel.framework/models/face_align.mars_model"
+          test -f "$APP_PATH/Frameworks/gpupixel.framework/res/blusher.png"
+          rm -rf "$APP_PATH/Frameworks/gpupixel.framework/_CodeSignature"
 
           rm -rf build/ipa_stage
           mkdir -p build/ipa_stage/Payload
@@ -56,21 +74,25 @@ jobs:
           cd ../..
           ls -lh KaipaiPrompter-unsigned.ipa
 
-      - name: 5. Upload IPA to Workflow Artifacts
+      - name: 6. Upload IPA to Workflow Artifacts
         uses: actions/upload-artifact@v4
         with:
           name: KaipaiPrompter-unsigned-ipa
           path: KaipaiPrompter-unsigned.ipa
           if-no-files-found: error
 
-      - name: 6. Publish Direct IPA to GitHub Releases (手机直链下载免解压)
+      - name: 7. Publish Direct IPA to GitHub Releases (手机直链下载免解压)
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.1.${{ github.run_number }}
-          name: "开拍提词 v1.1.${{ github.run_number }} (去法令纹+跟手拖拽+防断流AI语速跟随)"
+          tag_name: v2.0.${{ github.run_number }}
+          name: "开拍提词 v2.0.${{ github.run_number }} (GPUPixel 106点美颜瘦脸大眼 + AI去法令纹 + 防断流提词)"
           body: |
+            ### v2.0 重大升级
+            - **集成开源 `pixpark/gpupixel` 商业级美颜引擎**：内置 106 点 MARSFace 人脸检测，支持高反差保留磨皮、查找表美白、**AI 瘦脸、AI 大眼、自然口红、元气腮红**；
+            - **保留 AI 去法令纹 + 淡黑眼圈 + 6 款口播质感滤镜**；
+            - **120Hz 全局跟手悬浮框拖拽缩放 + 防断流跨句即时追词 AI 语速引擎**。
+
             ### 手机「全能签」安装步骤
-            1. 直接点击下方 **Assets** 中的 **`KaipaiPrompter-unsigned.ipa`** 下载到 iPhone「文件」；
-            2. 打开手机上的 **全能签** -> **文件/应用** -> 导入 `KaipaiPrompter-unsigned.ipa`；
-            3. 点击应用 -> **签名** -> **安装** 即可直接使用（单 Target 纯净架构，无需移除任何插件）。
+            1. 下载下方 **`KaipaiPrompter-unsigned.ipa`** 导入全能签；
+            2. 直接点击 **签名 → 安装**（全能签会自动一并重签内嵌的 `gpupixel.framework`）。
           files: KaipaiPrompter-unsigned.ipa

@@ -32,18 +32,33 @@ public final class CameraRecorderManager: NSObject, ObservableObject {
     @Published public var beautyParams: BeautyParameters = .naturalDefault {
         didSet {
             beautyEngine.parameters = beautyParams
+            syncGPUPixelParameters(params: beautyParams)
         }
     }
 
     /// 长按画面临时对比无美颜原图
     public func setTemporaryBypassBeauty(_ bypass: Bool) {
+        isBypassingBeauty = bypass
         if bypass {
             var temp = beautyParams
             temp.isEnabled = false
             beautyEngine.parameters = temp
         } else {
             beautyEngine.parameters = beautyParams
+            syncGPUPixelParameters(params: beautyParams)
         }
+    }
+
+    private func syncGPUPixelParameters(params: BeautyParameters) {
+        gpuPixelBridge.updateSmooth(
+            Float(params.skinSmoothing),
+            whiten: Float(params.skinWhitening),
+            sharpen: Float(params.clarity),
+            faceSlim: Float(params.faceSlimming),
+            eyeEnlarge: Float(params.eyeEnlarging),
+            lipstick: Float(params.lipstick),
+            blusher: Float(params.blusher)
+        )
     }
 
     @Published public private(set) var isRecording: Bool = false
@@ -57,6 +72,8 @@ public final class CameraRecorderManager: NSObject, ObservableObject {
     public let metalCommandQueue: MTLCommandQueue?
     public let ciContext: CIContext
     public let beautyEngine = BeautyFilterEngine(initial: .naturalDefault)
+    private let gpuPixelBridge = GPUPixelBeautyBridge()
+    private var isBypassingBeauty: Bool = false
 
     /// 供 `MetalCameraPreview` 订阅最新美颜帧（在 `videoQueue` 回调，内部直推 `MTKView`）
     public var onPreviewImage: ((CIImage) -> Void)?
@@ -113,6 +130,7 @@ public final class CameraRecorderManager: NSObject, ObservableObject {
         }
         super.init()
         beautyEngine.parameters = beautyParams
+        syncGPUPixelParameters(params: beautyParams)
     }
 
     // MARK: - Lifecycle & Permissions
@@ -704,8 +722,17 @@ extension CameraRecorderManager: AVCaptureVideoDataOutputSampleBufferDelegate, A
         guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
         let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
 
-        let rawImage = CIImage(cvPixelBuffer: pixelBuffer)
-        let beautifiedImage = beautyEngine.process(rawImage)
+        let activeParams = beautyEngine.parameters
+        let beautifiedImage: CIImage
+
+        if !isBypassingBeauty && activeParams.isEnabled && activeParams.needsGPUPixelPass,
+           let gpOutput = gpuPixelBridge.processPixelBuffer(pixelBuffer) {
+            // 双引擎链路：GPUPixel (106点瘦脸/大眼/口红/腮红 + 高反差磨皮美白) -> Vision/Metal (去法令纹/淡黑眼圈/色彩滤镜)
+            beautifiedImage = beautyEngine.processPostGPUPixel(gpOutput)
+        } else {
+            let rawImage = CIImage(cvPixelBuffer: pixelBuffer)
+            beautifiedImage = beautyEngine.process(rawImage)
+        }
 
         // 1. 推送实时美颜画面到 MTKView 屏幕预览
         onPreviewImage?(beautifiedImage)
