@@ -22,7 +22,6 @@ targets:
     platform: iOS
     sources:
       - path: KaipaiPrompter/Sources
-    resources:
       - path: KaipaiPrompter/Resources/Assets.xcassets
     info:
       path: KaipaiPrompter/Resources/Info.plist
