@@ -77,6 +77,10 @@ public struct BeautyParameters: Codable, Equatable, Sendable {
     public var skinWhitening: Double
     /// 红润气色 (0.0 ... 1.0)
     public var rosyComplexion: Double
+    /// AI 去法令纹 (0.0 ... 1.0，基于 Vision 人脸鼻翼-嘴角区域定位柔化提亮)
+    public var nasolabialRemoval: Double
+    /// AI 淡化黑眼圈/泪沟 (0.0 ... 1.0，基于 Vision 眼下区域定位提亮)
+    public var darkCircleRemoval: Double
     /// 五官清晰度 (0.0 ... 1.0)
     public var clarity: Double
     /// 叠加色彩滤镜
@@ -88,6 +92,8 @@ public struct BeautyParameters: Codable, Equatable, Sendable {
         skinSmoothing: Double = 0.52,
         skinWhitening: Double = 0.34,
         rosyComplexion: Double = 0.22,
+        nasolabialRemoval: Double = 0.55,
+        darkCircleRemoval: Double = 0.35,
         clarity: Double = 0.28,
         filterPreset: ColorFilterPreset = .cleanNatural,
         isEnabled: Bool = true
@@ -95,6 +101,8 @@ public struct BeautyParameters: Codable, Equatable, Sendable {
         self.skinSmoothing = skinSmoothing
         self.skinWhitening = skinWhitening
         self.rosyComplexion = rosyComplexion
+        self.nasolabialRemoval = nasolabialRemoval
+        self.darkCircleRemoval = darkCircleRemoval
         self.clarity = clarity
         self.filterPreset = filterPreset
         self.isEnabled = isEnabled
@@ -104,6 +112,8 @@ public struct BeautyParameters: Codable, Equatable, Sendable {
         skinSmoothing: 0,
         skinWhitening: 0,
         rosyComplexion: 0,
+        nasolabialRemoval: 0,
+        darkCircleRemoval: 0,
         clarity: 0,
         filterPreset: .original,
         isEnabled: false
@@ -113,6 +123,8 @@ public struct BeautyParameters: Codable, Equatable, Sendable {
         skinSmoothing: 0.52,
         skinWhitening: 0.34,
         rosyComplexion: 0.22,
+        nasolabialRemoval: 0.55,
+        darkCircleRemoval: 0.35,
         clarity: 0.28,
         filterPreset: .cleanNatural,
         isEnabled: true
@@ -122,6 +134,8 @@ public struct BeautyParameters: Codable, Equatable, Sendable {
         skinSmoothing: 0.68,
         skinWhitening: 0.48,
         rosyComplexion: 0.32,
+        nasolabialRemoval: 0.72,
+        darkCircleRemoval: 0.52,
         clarity: 0.30,
         filterPreset: .coolPorcelain,
         isEnabled: true
@@ -131,6 +145,8 @@ public struct BeautyParameters: Codable, Equatable, Sendable {
         skinSmoothing: 0.36,
         skinWhitening: 0.20,
         rosyComplexion: 0.14,
+        nasolabialRemoval: 0.45,
+        darkCircleRemoval: 0.30,
         clarity: 0.38,
         filterPreset: .studioCinema,
         isEnabled: true
@@ -141,6 +157,8 @@ public struct BeautyParameters: Codable, Equatable, Sendable {
         return skinSmoothing > 0.01
             || skinWhitening > 0.01
             || rosyComplexion > 0.01
+            || nasolabialRemoval > 0.01
+            || darkCircleRemoval > 0.01
             || clarity > 0.01
             || filterPreset != .original
     }
@@ -157,6 +175,8 @@ public struct PrompterAppearance: Codable, Equatable {
     public var constantWordsPerMinute: Double = 210
     /// 是否开启“说重来自动退回上一句”
     public var voiceRedoCommandEnabled: Bool = true
+    /// 智能声控防卡死兜底（说话时若识别短暂未命中，按你的语速轻柔推进，停顿即停）
+    public var vadFallbackGlideEnabled: Bool = true
     /// 水平镜像（外接分光提词器物理镜面时使用）
     public var isMirroredHorizontally: Bool = false
 

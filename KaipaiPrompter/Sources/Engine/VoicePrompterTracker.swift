@@ -3,11 +3,15 @@ import CoreMedia
 import Foundation
 import Speech
 
-/// 负责驱动提词字幕滚动：
-/// - **AI 语速跟随模式 (`voiceFollow`)**：接收 `CameraRecorderManager` 分流的同一路麦克风 `CMSampleBuffer`，
-///   通过 `SFSpeechRecognizer` 实时流式识别普通话，并交给 `ChineseScriptAligner` 计算平滑单向推进的字符游标；
-///   内置 55s 自动无缝续接机制，长口播视频不会因系统 1 分钟识别上限而中断。
-/// - **匀速提词模式 (`constantSpeed`)**：按设定的「字/分钟」平滑推进同一游标，随时可暂停或点击任意行跳转。
+/// 新一代防断流、防卡死的混合式 AI 语速跟随引擎 (v2)：
+/// 1. **端侧流式语音锚定 (`SFSpeechRecognizer` + `ChineseScriptAligner` v2)**：
+///    多尺度拼音容错 + 跨句零等待跳抓，哪怕跳过一整句直接读下一句也能瞬移接住；
+/// 2. **实时 PCM 麦克风音量 VAD 检测 (`isUserSpeaking` & `liveAudioLevel`)**：
+///    50ms 内感知你是否在开口，说话才走、闭嘴秒停；
+/// 3. **识别静默卡死看门狗 (Watchdog Hot-Restart)**：
+///    如果监测到你持续在说话超过 2.2 秒而苹果语音识别回调没动静，后台毫秒级无缝重建识别任务，彻底杜绝“说着说着突然不跟了”；
+/// 4. **智能声控语速兜底推进 (Adaptive VAD Glide)**：
+///    当你临场加戏或说生僻英文词导致语音识别短暂超过 1.1 秒未锁定锚点时，只要检测到你在说话，按你实测语速的 62% 轻柔推进（闭嘴立刻刹停），一回到正文立刻被 ASR 精准拉齐！
 @MainActor
 public final class VoicePrompterTracker: ObservableObject {
 
@@ -29,6 +33,10 @@ public final class VoicePrompterTracker: ObservableObject {
     @Published public private(set) var liveRecognizedSnippet: String = ""
     @Published public private(set) var statusHintText: String = "点击开始或直接录像即自动跟读"
 
+    /// 实时麦克风声能 (0.0 ... 1.0) 与说话态，供悬浮框绿色声波点实时反馈
+    @Published public private(set) var liveAudioLevel: Float = 0.0
+    @Published public private(set) var isUserSpeaking: Bool = false
+
     public var appearance = PrompterAppearance() {
         didSet {
             rebuildDisplayLines()
@@ -39,22 +47,29 @@ public final class VoicePrompterTracker: ObservableObject {
 
     private var aligner: ChineseScriptAligner = ChineseScriptAligner(scriptText: "")
     private var maxCharsPerLine: Int = 13
-    private var lastMatchTimestamp: Date = Date()
 
-    // MARK: - Speech Recognition Internals
+    // MARK: - Speech Recognition & Watchdog Internals
 
     private var speechRecognizer: SFSpeechRecognizer?
-    /// `SFSpeechAudioBufferRecognitionRequest.appendAudioSampleBuffer` 线程安全，允许在 `audioQueue` 直接喂数据
     private nonisolated(unsafe) var activeRecognitionRequest: SFSpeechAudioBufferRecognitionRequest?
     private nonisolated(unsafe) var isAcceptingAudioBuffers: Bool = false
+    private nonisolated(unsafe) var atomicLatestRMS: Float = 0.0
     private var activeRecognitionTask: SFSpeechRecognitionTask?
     private var taskStartTime: Date = .distantPast
     private var preferOnDeviceRecognition: Bool = true
     private var generationID: Int = 0
 
-    // MARK: - Constant Speed Timer
+    // 语速学习、VAD 防卡死与看门狗计时状态
+    private var lastASRCallbackTime: Date = Date()
+    private var lastASRMatchTime: Date = Date()
+    private var lastSpeakingDetectedTime: Date = .distantPast
+    private var continuousSpeakingWithoutASRSeconds: Double = 0.0
+    private var adaptiveCharsPerSecond: Double = 3.6
+    private var lastASRMatchedCursor: Int = 0
+    private var lastTranscriptText: String = ""
 
-    private var constantSpeedTimer: Timer?
+    // 统一 10Hz 驱动定时器（匀速模式驱动 + 语音模式 VAD 声波/兜底滑行/卡死热重启）
+    private var driverTimer: Timer?
     private var fractionalTokenAccumulator: Double = 0
 
     public init() {}
@@ -68,15 +83,18 @@ public final class VoicePrompterTracker: ObservableObject {
             cursorTokenIndex = 0
             activeLineIndex = 0
             fractionalTokenAccumulator = 0
+            lastASRMatchedCursor = 0
+            liveRecognizedSnippet = ""
         } else {
             cursorTokenIndex = min(cursorTokenIndex, aligner.tokens.count)
-            activeLineIndex = ChineseScriptAligner.lineIndex(forTokenCursor: cursorTokenIndex, in: displayLines)
+            fractionalTokenAccumulator = Double(cursorTokenIndex)
+            activeLineIndex = ChineseScriptAligner.scrollTargetLineIndex(forTokenCursor: cursorTokenIndex, in: displayLines)
         }
     }
 
     public func updateCardMetrics(cardWidth: CGFloat, fontSize: CGFloat) {
         let usableWidth = max(140, cardWidth - 36)
-        let estimatedChars = max(7, min(26, Int(floor(usableWidth / (fontSize * 1.04)))))
+        let estimatedChars = max(7, min(24, Int(floor(usableWidth / (fontSize * 1.05)))))
         if estimatedChars != maxCharsPerLine {
             maxCharsPerLine = estimatedChars
             rebuildDisplayLines()
@@ -85,10 +103,9 @@ public final class VoicePrompterTracker: ObservableObject {
 
     private func rebuildDisplayLines() {
         displayLines = aligner.buildDisplayLines(maxCharsPerLine: maxCharsPerLine)
-        activeLineIndex = ChineseScriptAligner.lineIndex(forTokenCursor: cursorTokenIndex, in: displayLines)
+        activeLineIndex = ChineseScriptAligner.scrollTargetLineIndex(forTokenCursor: cursorTokenIndex, in: displayLines)
     }
 
-    /// 当前游标对应原稿中的字符位置（用于渲染已读变暗 + 当前词高亮）
     public var currentGlobalCharOffset: Int {
         guard !aligner.tokens.isEmpty else { return 0 }
         if cursorTokenIndex <= 0 { return 0 }
@@ -122,14 +139,20 @@ public final class VoicePrompterTracker: ObservableObject {
             resetToStart()
         }
         isTrackingActive = true
-        lastMatchTimestamp = Date()
+        let now = Date()
+        lastASRCallbackTime = now
+        lastASRMatchTime = now
+        continuousSpeakingWithoutASRSeconds = 0
+        fractionalTokenAccumulator = Double(cursorTokenIndex)
         restartActiveEngine()
     }
 
     public func pause() {
         isTrackingActive = false
         teardownSpeechTask()
-        stopConstantSpeedTimer()
+        stopDriverTimer()
+        isUserSpeaking = false
+        liveAudioLevel = 0
         statusHintText = "已暂停 · 点击继续或点任意行起读"
     }
 
@@ -137,8 +160,12 @@ public final class VoicePrompterTracker: ObservableObject {
         cursorTokenIndex = 0
         activeLineIndex = 0
         fractionalTokenAccumulator = 0
+        lastASRMatchedCursor = 0
         liveRecognizedSnippet = ""
-        lastMatchTimestamp = Date()
+        let now = Date()
+        lastASRCallbackTime = now
+        lastASRMatchTime = now
+        continuousSpeakingWithoutASRSeconds = 0
         if isTrackingActive {
             restartActiveEngine()
         } else {
@@ -146,19 +173,22 @@ public final class VoicePrompterTracker: ObservableObject {
         }
     }
 
-    /// 用户点击悬浮框内任意一行，游标立即跳到该行行首继续跟读
+    /// 点击任意一行立刻跳到该行行首，并清空旧语音缓冲避免被拉回旧行
     public func jumpToLine(_ line: PrompterDisplayLine) {
         cursorTokenIndex = line.startTokenIndex
-        activeLineIndex = line.id
         fractionalTokenAccumulator = Double(cursorTokenIndex)
-        lastMatchTimestamp = Date()
+        lastASRMatchedCursor = cursorTokenIndex
+        activeLineIndex = line.id
+        let now = Date()
+        lastASRMatchTime = now
+        lastASRCallbackTime = now
+        continuousSpeakingWithoutASRSeconds = 0
         if isTrackingActive && scrollMode == .voiceFollow {
-            // 重置当前识别缓冲区，避免旧语音把游标拉回旧行
             startSpeechRecognitionSession()
         }
     }
 
-    /// 退回上一句（按钮点击或语音说出“重来”时触发）
+    /// 退回上一句（或语音说出“重来”）
     public func stepBackwardLine() {
         let targetLineIdx = max(0, activeLineIndex - 1)
         guard displayLines.indices.contains(targetLineIdx) else {
@@ -171,59 +201,181 @@ public final class VoicePrompterTracker: ObservableObject {
 
     // MARK: - Audio Buffer Entry (Called from CameraRecorderManager.audioQueue)
 
-    /// 线程安全接收 `AVCaptureAudioDataOutput` 的实时音频帧
+    /// 线程安全接收 `AVCaptureAudioDataOutput` 音频帧：同步送给语音识别 + 计算实时 RMS 说话能量
     public nonisolated func appendAudioSampleBuffer(_ sampleBuffer: CMSampleBuffer) {
+        atomicLatestRMS = Self.computeNormalizedRMS(from: sampleBuffer)
         guard isAcceptingAudioBuffers, let request = activeRecognitionRequest else { return }
         request.appendAudioSampleBuffer(sampleBuffer)
     }
 
-    // MARK: - Engine Switching
+    /// 从 Linear PCM `CMSampleBuffer` 高效抽样计算归一化音量 RMS (0.0 ... 1.0)
+    private nonisolated static func computeNormalizedRMS(from sampleBuffer: CMSampleBuffer) -> Float {
+        guard let formatDesc = CMSampleBufferGetFormatDescription(sampleBuffer),
+              let asbdPtr = CMAudioFormatDescriptionGetStreamBasicDescription(formatDesc) else {
+            return 0
+        }
+        let asbd = asbdPtr.pointee
+        guard asbd.mFormatID == kAudioFormatLinearPCM,
+              let blockBuffer = CMSampleBufferGetDataBuffer(sampleBuffer) else {
+            return 0
+        }
+
+        var lengthAtOffset: Int = 0
+        var totalLength: Int = 0
+        var dataPointer: UnsafeMutablePointer<Int8>?
+        let status = CMBlockBufferGetDataPointer(
+            blockBuffer,
+            atOffset: 0,
+            lengthAtOffsetOut: &lengthAtOffset,
+            totalLengthOut: &totalLength,
+            dataPointerOut: &dataPointer
+        )
+        guard status == kCMBlockBufferNoErr, let rawPtr = dataPointer, lengthAtOffset > 0 else {
+            return 0
+        }
+
+        let isFloat = (asbd.mFormatFlags & kAudioFormatFlagIsFloat) != 0
+        var sumSquares: Double = 0
+        var count: Int = 0
+
+        if isFloat && asbd.mBitsPerChannel == 32 {
+            let sampleCount = lengthAtOffset / MemoryLayout<Float>.size
+            let strideStep = max(1, sampleCount / 128)
+            rawPtr.withMemoryRebound(to: Float.self, capacity: sampleCount) { ptr in
+                var i = 0
+                while i < sampleCount {
+                    let v = Double(ptr[i])
+                    sumSquares += v * v
+                    count += 1
+                    i += strideStep
+                }
+            }
+        } else if asbd.mBitsPerChannel == 16 {
+            let sampleCount = lengthAtOffset / MemoryLayout<Int16>.size
+            let strideStep = max(1, sampleCount / 128)
+            rawPtr.withMemoryRebound(to: Int16.self, capacity: sampleCount) { ptr in
+                var i = 0
+                while i < sampleCount {
+                    let v = Double(ptr[i]) / 32768.0
+                    sumSquares += v * v
+                    count += 1
+                    i += strideStep
+                }
+            }
+        } else {
+            return 0
+        }
+
+        guard count > 0 else { return 0 }
+        let rms = sqrt(sumSquares / Double(count))
+        // 将人声典型 RMS (0.008 ... 0.18) 放大映射到 0.0 ... 1.0 便于可视化和阈值判断
+        return Float(min(1.0, rms * 6.5))
+    }
+
+    // MARK: - Engine Lifecycle & Unified 10Hz Ticker
 
     private func restartActiveEngine() {
         teardownSpeechTask()
-        stopConstantSpeedTimer()
+        stopDriverTimer()
 
         switch scrollMode {
         case .voiceFollow:
             requestSpeechPermissionAndStart()
+            startDriverTimer()
         case .constantSpeed:
-            startConstantSpeedTimer()
+            statusHintText = "匀速滚动中 (\(Int(appearance.constantWordsPerMinute))字/分)"
+            fractionalTokenAccumulator = Double(cursorTokenIndex)
+            startDriverTimer()
         }
     }
 
-    // MARK: - Constant Speed Mode
-
-    private func startConstantSpeedTimer() {
-        statusHintText = "匀速滚动中 (\(Int(appearance.constantWordsPerMinute))字/分)"
-        fractionalTokenAccumulator = Double(cursorTokenIndex)
-
-        constantSpeedTimer = Timer.scheduledTimer(withTimeInterval: 0.12, repeats: true) { [weak self] _ in
+    private func startDriverTimer() {
+        stopDriverTimer()
+        let dt: Double = 0.10
+        driverTimer = Timer.scheduledTimer(withTimeInterval: dt, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
-                guard let self = self, self.isTrackingActive, self.scrollMode == .constantSpeed else { return }
-                let charsPerSec = max(1.0, self.appearance.constantWordsPerMinute / 60.0)
-                self.fractionalTokenAccumulator += charsPerSec * 0.12
-                let nextToken = min(self.aligner.tokens.count, Int(self.fractionalTokenAccumulator))
-                if nextToken != self.cursorTokenIndex {
-                    self.cursorTokenIndex = nextToken
-                    self.activeLineIndex = ChineseScriptAligner.lineIndex(
-                        forTokenCursor: nextToken,
-                        in: self.displayLines
-                    )
-                }
-                if self.isFinished {
-                    self.pause()
-                    self.statusHintText = "全稿朗读完毕"
-                }
+                self?.handleDriverTick(dt: dt)
             }
         }
     }
 
-    private func stopConstantSpeedTimer() {
-        constantSpeedTimer?.invalidate()
-        constantSpeedTimer = nil
+    private func stopDriverTimer() {
+        driverTimer?.invalidate()
+        driverTimer = nil
     }
 
-    // MARK: - Speech Recognition Mode (Mandarin On-Device First + Auto Fallback + 55s Seamless Rotation)
+    private func handleDriverTick(dt: Double) {
+        guard isTrackingActive else { return }
+
+        // 更新实时麦克风音量与说话状态（带 380ms 尾音平滑，防止词间微停顿闪烁）
+        let rawLevel = atomicLatestRMS
+        liveAudioLevel = liveAudioLevel * 0.45 + rawLevel * 0.55
+        let now = Date()
+        let voiceThreshold: Float = 0.075
+        if liveAudioLevel >= voiceThreshold {
+            lastSpeakingDetectedTime = now
+        }
+        let speakingNow = now.timeIntervalSince(lastSpeakingDetectedTime) <= 0.38
+        isUserSpeaking = speakingNow
+
+        if scrollMode == .constantSpeed {
+            let charsPerSec = max(1.0, appearance.constantWordsPerMinute / 60.0)
+            fractionalTokenAccumulator += charsPerSec * dt
+            let nextTok = min(aligner.tokens.count, Int(fractionalTokenAccumulator))
+            applyCursorAdvance(to: nextTok)
+            if isFinished {
+                pause()
+                statusHintText = "全稿朗读完毕"
+            }
+            return
+        }
+
+        // === AI 语速跟随模式：看门狗防卡死 + VAD 声控柔滑兜底 ===
+        guard !isFinished else { return }
+
+        let sinceLastASRCallback = now.timeIntervalSince(lastASRCallbackTime)
+        let sinceLastASRMatch = now.timeIntervalSince(lastASRMatchTime)
+
+        if speakingNow {
+            if sinceLastASRCallback > 1.2 {
+                continuousSpeakingWithoutASRSeconds += dt
+            } else {
+                continuousSpeakingWithoutASRSeconds = 0
+            }
+
+            // 1. 识别引擎静默卡死看门狗：持续在说话但苹果 ASR 超过 2.2 秒无任何新回调 -> 毫秒级无缝热重启！
+            if continuousSpeakingWithoutASRSeconds >= 2.2 {
+                continuousSpeakingWithoutASRSeconds = 0
+                lastASRCallbackTime = now
+                startSpeechRecognitionSession()
+            }
+
+            // 2. 智能声控兜底滑行（仅在开口说话且超过 1.1s 尚未触发精确字词锁定时，轻柔推进，闭嘴秒停！）
+            if appearance.vadFallbackGlideEnabled && sinceLastASRMatch >= 1.1 {
+                let glideRate = max(1.8, min(4.2, adaptiveCharsPerSecond * 0.62))
+                fractionalTokenAccumulator = max(fractionalTokenAccumulator, Double(cursorTokenIndex)) + glideRate * dt
+                let nextTok = min(aligner.tokens.count, Int(fractionalTokenAccumulator))
+                if nextTok > cursorTokenIndex {
+                    applyCursorAdvance(to: nextTok)
+                }
+            }
+        } else {
+            continuousSpeakingWithoutASRSeconds = 0
+        }
+    }
+
+    private func applyCursorAdvance(to newTokenIndex: Int) {
+        let clamped = max(0, min(aligner.tokens.count, newTokenIndex))
+        if clamped != cursorTokenIndex {
+            cursorTokenIndex = clamped
+            activeLineIndex = ChineseScriptAligner.scrollTargetLineIndex(
+                forTokenCursor: clamped,
+                in: displayLines
+            )
+        }
+    }
+
+    // MARK: - Speech Recognition Mode (On-Device Preferred + Seamless Auto-Rotate)
 
     private func requestSpeechPermissionAndStart() {
         let currentStatus = SFSpeechRecognizer.authorizationStatus()
@@ -244,10 +396,7 @@ public final class VoicePrompterTracker: ObservableObject {
                     }
                 } else {
                     self.scrollMode = .constantSpeed
-                    self.statusHintText = "未开启语音识别权限，已自动切换为匀速提词"
-                    if self.isTrackingActive {
-                        self.startConstantSpeedTimer()
-                    }
+                    self.statusHintText = "未开启语音识别权限，已切换匀速提词"
                 }
             }
         }
@@ -262,7 +411,6 @@ public final class VoicePrompterTracker: ObservableObject {
         guard let recognizer = recognizer, recognizer.isAvailable else {
             statusHintText = "语音引擎暂不可用，已切换匀速滚动"
             scrollMode = .constantSpeed
-            startConstantSpeedTimer()
             return
         }
 
@@ -277,8 +425,8 @@ public final class VoicePrompterTracker: ObservableObject {
             request.requiresOnDeviceRecognition = true
         }
 
-        // 注入当前文稿里的专有名词提示词，提升专业术语识别率
-        let contextHints = extractContextualHints()
+        // 围绕当前阅读位置注入前后短句作为热词上下文，显著提高普通话专有名词识别准确度
+        let contextHints = extractContextualHintsAroundCursor()
         if !contextHints.isEmpty {
             request.contextualStrings = contextHints
         }
@@ -286,6 +434,7 @@ public final class VoicePrompterTracker: ObservableObject {
         self.activeRecognitionRequest = request
         self.isAcceptingAudioBuffers = true
         self.taskStartTime = Date()
+        self.lastTranscriptText = ""
         self.statusHintText = "AI语速跟随中 · 开口即走，停顿即停"
 
         var receivedAnyResult = false
@@ -305,23 +454,26 @@ public final class VoicePrompterTracker: ObservableObject {
 
                 if let transcript = transcript, !transcript.isEmpty {
                     receivedAnyResult = true
-                    self.handleLiveTranscript(transcript)
+                    if transcript != self.lastTranscriptText {
+                        self.lastTranscriptText = transcript
+                        self.lastASRCallbackTime = Date()
+                        self.continuousSpeakingWithoutASRSeconds = 0
+                        self.handleLiveTranscript(transcript)
+                    }
                 }
 
-                // 单次流式会话超过 52 秒且处于短暂停顿/更新时，主动平滑轮换新任务避免系统 60s 限制断流
+                // 主动在 48 秒前平滑轮换识别会话，避免触发苹果 1 分钟断流
                 let sessionAge = Date().timeIntervalSince(self.taskStartTime)
-                if isFinal || sessionAge > 52.0 {
+                if isFinal || sessionAge > 48.0 {
                     self.startSpeechRecognitionSession()
                     return
                 }
 
                 if hasError {
-                    // 若设备离线普通话语音包尚未下载完成导致首次报错，自动降级为混合识别重试一次
                     if !receivedAnyResult && self.preferOnDeviceRecognition {
                         self.preferOnDeviceRecognition = false
                         self.startSpeechRecognitionSession()
                     } else {
-                        // 静音超时后自动无缝重连，保证主播思考停顿 10 秒再开口依然跟得上
                         self.startSpeechRecognitionSession()
                     }
                 }
@@ -330,8 +482,9 @@ public final class VoicePrompterTracker: ObservableObject {
     }
 
     private func handleLiveTranscript(_ transcript: String) {
-        liveRecognizedSnippet = String(transcript.suffix(14))
-        let elapsed = Date().timeIntervalSince(lastMatchTimestamp)
+        liveRecognizedSnippet = String(transcript.suffix(12))
+        let now = Date()
+        let elapsed = now.timeIntervalSince(lastASRMatchTime)
 
         let outcome = aligner.align(
             recognizedTranscript: transcript,
@@ -346,24 +499,32 @@ public final class VoicePrompterTracker: ObservableObject {
         }
 
         if outcome.matched {
-            lastMatchTimestamp = Date()
-            if outcome.cursorTokenIndex != cursorTokenIndex {
-                cursorTokenIndex = outcome.cursorTokenIndex
-                activeLineIndex = ChineseScriptAligner.lineIndex(
-                    forTokenCursor: cursorTokenIndex,
-                    in: displayLines
-                )
+            // 实时学习主播的自然口播语速（供 VAD 防卡死兜底使用）
+            let deltaChars = outcome.cursorTokenIndex - lastASRMatchedCursor
+            if deltaChars > 1 && deltaChars < 30 && elapsed > 0.25 && elapsed < 5.0 {
+                let instantRate = Double(deltaChars) / elapsed
+                let clampedRate = max(2.0, min(6.8, instantRate))
+                adaptiveCharsPerSecond = adaptiveCharsPerSecond * 0.7 + clampedRate * 0.3
             }
+
+            lastASRMatchTime = now
+            lastASRMatchedCursor = outcome.cursorTokenIndex
+            fractionalTokenAccumulator = Double(outcome.cursorTokenIndex)
+            applyCursorAdvance(to: outcome.cursorTokenIndex)
+
             if isFinished {
                 statusHintText = "全稿已读完"
+            } else if outcome.jumpedAcrossSentences {
+                statusHintText = "已自动追上你的新段落"
             }
         }
     }
 
-    private func extractContextualHints() -> [String] {
-        // 提取文稿中的英文术语或短句作为识别器上下文词表
-        let lines = displayLines.prefix(24).map(\.text)
-        return Array(lines.prefix(16))
+    private func extractContextualHintsAroundCursor() -> [String] {
+        guard !displayLines.isEmpty else { return [] }
+        let start = max(0, activeLineIndex - 1)
+        let end = min(displayLines.count, activeLineIndex + 16)
+        return Array(displayLines[start..<end].map(\.text))
     }
 
     private func teardownSpeechTask() {

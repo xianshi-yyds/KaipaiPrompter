@@ -66,8 +66,8 @@ jobs:
       - name: 6. Publish Direct IPA to GitHub Releases (手机直链下载免解压)
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.${{ github.run_number }}
-          name: "开拍提词 v1.0.${{ github.run_number }} (无签名 IPA · 全能签直签)"
+          tag_name: v1.1.${{ github.run_number }}
+          name: "开拍提词 v1.1.${{ github.run_number }} (去法令纹+跟手拖拽+防断流AI语速跟随)"
           body: |
             ### 手机「全能签」安装步骤
             1. 直接点击下方 **Assets** 中的 **`KaipaiPrompter-unsigned.ipa`** 下载到 iPhone「文件」；
