@@ -1,0 +1,9 @@
+# Xcode / Build
+build/
+DerivedData/
+*.ipa
+Payload/
+*.xcuserdata
+xcuserdata/
+*.xcscmblueprint
+.DS_Store

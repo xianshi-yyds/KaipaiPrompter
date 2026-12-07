@@ -1,0 +1,76 @@
+name: Build Unsigned IPA (全能签直装包)
+
+on:
+  push:
+    branches: [ "main", "master" ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-ipa:
+    runs-on: macos-latest
+
+    steps:
+      - name: 1. Checkout Source
+        uses: actions/checkout@v4
+
+      - name: 2. Install XcodeGen & Generate Project
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+          xcodegen generate
+
+      - name: 3. Build Release App (Unsigned arm64 for 全能签 / ESign / Feather)
+        run: |
+          xcodebuild clean build \
+            -project KaipaiPrompter.xcodeproj \
+            -scheme KaipaiPrompter \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath "$(pwd)/build/DerivedData" \
+            ARCHS=arm64 \
+            ONLY_ACTIVE_ARCH=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            AD_HOC_CODE_SIGNING_ALLOWED=NO
+
+      - name: 4. Package Standard Payload IPA
+        run: |
+          APP_PATH=$(find "$(pwd)/build/DerivedData" -name "KaipaiPrompter.app" -type d | head -n 1)
+          if [ -z "$APP_PATH" ]; then
+            echo "Error: KaipaiPrompter.app not found!"
+            exit 1
+          fi
+          echo "Found built app: $APP_PATH"
+
+          rm -rf build/ipa_stage
+          mkdir -p build/ipa_stage/Payload
+          cp -R "$APP_PATH" build/ipa_stage/Payload/
+
+          cd build/ipa_stage
+          zip -qry "../../KaipaiPrompter-unsigned.ipa" Payload
+          cd ../..
+          ls -lh KaipaiPrompter-unsigned.ipa
+
+      - name: 5. Upload IPA to Workflow Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: KaipaiPrompter-unsigned-ipa
+          path: KaipaiPrompter-unsigned.ipa
+          if-no-files-found: error
+
+      - name: 6. Publish Direct IPA to GitHub Releases (手机直链下载免解压)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.${{ github.run_number }}
+          name: "开拍提词 v1.0.${{ github.run_number }} (无签名 IPA · 全能签直签)"
+          body: |
+            ### 手机「全能签」安装步骤
+            1. 直接点击下方 **Assets** 中的 **`KaipaiPrompter-unsigned.ipa`** 下载到 iPhone「文件」；
+            2. 打开手机上的 **全能签** -> **文件/应用** -> 导入 `KaipaiPrompter-unsigned.ipa`；
+            3. 点击应用 -> **签名** -> **安装** 即可直接使用（单 Target 纯净架构，无需移除任何插件）。
+          files: KaipaiPrompter-unsigned.ipa
