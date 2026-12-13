@@ -240,54 +240,29 @@ public struct FloatingPrompterCardView: View {
         }
     }
 
-    // MARK: - 2. 核心平滑滚词区域（靠近镜头黄金视线锚点）
+    // MARK: - 2. 120Hz 逐像素平滑滚词区域（靠近镜头黄金视线锚点）
 
     private var scriptScrollArea: some View {
         ZStack(alignment: .leading) {
             // 左侧黄金视线指示槽
             VStack(spacing: 0) {
-                Spacer().frame(height: max(20, effectiveHeight * 0.15))
+                Spacer().frame(height: max(18, effectiveHeight * 0.16))
                 Capsule()
-                    .fill(Color(red: 1.0, green: 0.86, blue: 0.35).opacity(0.85))
+                    .fill(Color(red: 1.0, green: 0.86, blue: 0.35).opacity(0.88))
                     .frame(width: 3.5, height: CGFloat(appearance.fontSize * 1.25))
                 Spacer()
             }
             .padding(.leading, 5)
+            .allowsHitTesting(false)
 
-            ScrollViewReader { proxy in
-                ScrollView(.vertical, showsIndicators: false) {
-                    VStack(alignment: .leading, spacing: CGFloat(appearance.fontSize * 0.42)) {
-                        Color.clear
-                            .frame(height: 8)
-                            .id("prompter_top_pad")
-
-                        ForEach(tracker.displayLines) { line in
-                            Text(styledAttributedLine(for: line))
-                                .font(.system(size: CGFloat(appearance.fontSize), weight: .semibold))
-                                .shadow(color: Color.black.opacity(0.55), radius: 2, x: 0, y: 1)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(.vertical, 2)
-                                .contentShape(Rectangle())
-                                .id(line.id)
-                                .onTapGesture {
-                                    tracker.jumpToLine(line)
-                                }
-                        }
-
-                        Color.clear
-                            .frame(height: max(110, effectiveHeight * 0.56))
-                    }
-                    .padding(.horizontal, 16)
-                }
-                .scaleEffect(x: appearance.isMirroredHorizontally ? -1 : 1, y: 1)
-                .onChange(of: tracker.activeLineIndex) { newLineID in
-                    withAnimation(.interpolatingSpring(stiffness: 155, damping: 24)) {
-                        proxy.scrollTo(newLineID, anchor: UnitPoint(x: 0.5, y: 0.20))
-                    }
-                }
-                .onChange(of: tracker.displayLines.count) { _ in
-                    proxy.scrollTo(tracker.activeLineIndex, anchor: UnitPoint(x: 0.5, y: 0.20))
-                }
+            SmoothPixelPrompterScrollView(
+                text: tracker.rawScriptText,
+                cursorCharOffset: tracker.currentGlobalCharOffset,
+                fontSize: CGFloat(appearance.fontSize),
+                isMirrored: appearance.isMirroredHorizontally,
+                isTrackingActive: tracker.isTrackingActive
+            ) { tappedCharOffset in
+                tracker.jumpToCharOffset(tappedCharOffset)
             }
         }
     }
@@ -297,38 +272,15 @@ public struct FloatingPrompterCardView: View {
             Image(systemName: "waveform")
                 .font(.system(size: 10, weight: .semibold))
                 .foregroundColor(tracker.isUserSpeaking ? Color(red: 0.24, green: 0.92, blue: 0.52) : .white.opacity(0.45))
-            Text("实时听到：\(tracker.liveRecognizedSnippet)")
+            Text("[\(tracker.activeEngineLabel)] \(tracker.liveRecognizedSnippet)")
                 .font(.system(size: 11))
-                .foregroundColor(.white.opacity(0.62))
+                .foregroundColor(.white.opacity(0.66))
                 .lineLimit(1)
             Spacer()
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 3)
         .background(Color.white.opacity(0.05))
-    }
-
-    private func styledAttributedLine(for line: PrompterDisplayLine) -> AttributedString {
-        let cursorChar = tracker.currentGlobalCharOffset
-        let chars = Array(line.text)
-        var result = AttributedString()
-
-        for (offset, ch) in chars.enumerated() {
-            let globalPos = line.globalCharStart + offset
-            var piece = AttributedString(String(ch))
-
-            if cursorChar <= 0 {
-                piece.foregroundColor = .white.opacity(0.96)
-            } else if globalPos < cursorChar - 1 {
-                piece.foregroundColor = .white.opacity(0.36)
-            } else if globalPos >= cursorChar - 1 && globalPos < cursorChar + 6 {
-                piece.foregroundColor = Color(red: 1.0, green: 0.88, blue: 0.34)
-            } else {
-                piece.foregroundColor = .white.opacity(0.96)
-            }
-            result.append(piece)
-        }
-        return result
     }
 
     // MARK: - 3. 卡片内嵌快捷设置面板
@@ -362,6 +314,34 @@ public struct FloatingPrompterCardView: View {
                         .frame(width: 54, alignment: .trailing)
                 }
             } else {
+                // 识别引擎切换：Sherpa 离线流式（超低延迟） vs 苹果原生语音
+                HStack(spacing: 8) {
+                    Text("识别引擎")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundColor(.white.opacity(0.85))
+                    Spacer()
+                    ForEach(SpeechEngineChoice.allCases) { engine in
+                        let selected = (appearance.speechEngine == engine)
+                        Button {
+                            appearance.speechEngine = engine
+                        } label: {
+                            Text(engine.shortLabel)
+                                .font(.system(size: 11, weight: selected ? .bold : .medium))
+                                .foregroundColor(selected ? .black : .white.opacity(0.85))
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 4)
+                                .background(
+                                    Capsule().fill(
+                                        selected
+                                            ? Color(red: 0.55, green: 0.92, blue: 0.72)
+                                            : Color.white.opacity(0.14)
+                                    )
+                                )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+
                 Toggle("声控防卡顿兜底（开口必走）", isOn: $appearance.vadFallbackGlideEnabled)
                     .font(.system(size: 12))
                     .foregroundColor(.white.opacity(0.88))

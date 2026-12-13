@@ -205,6 +205,27 @@ public struct BeautyParameters: Codable, Equatable, Sendable {
     }
 }
 
+public enum SpeechEngineChoice: String, CaseIterable, Codable, Identifiable, Sendable {
+    case sherpaStreaming = "sherpaStreaming"
+    case appleNative = "appleNative"
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .sherpaStreaming: return "Sherpa 流式 (超低延迟)"
+        case .appleNative: return "苹果原生语音"
+        }
+    }
+
+    public var shortLabel: String {
+        switch self {
+        case .sherpaStreaming: return "Sherpa"
+        case .appleNative: return "系统语音"
+        }
+    }
+}
+
 // MARK: - 悬浮提词窗外观配置
 
 public struct PrompterAppearance: Codable, Equatable {
@@ -214,6 +235,8 @@ public struct PrompterAppearance: Codable, Equatable {
     public var backgroundOpacity: Double = 0.56
     /// 匀速模式下的语速（字/分钟，100 ... 380）
     public var constantWordsPerMinute: Double = 210
+    /// 底层语音识别引擎选择（默认优先使用离线流式 Sherpa-ONNX Zipformer）
+    public var speechEngine: SpeechEngineChoice = .sherpaStreaming
     /// 是否开启“说重来自动退回上一句”
     public var voiceRedoCommandEnabled: Bool = true
     /// 智能声控防卡死兜底（说话时若识别短暂未命中，按你的语速轻柔推进，停顿即停）

@@ -9,12 +9,17 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.9"
-    MARKETING_VERSION: "2.1.0"
-    CURRENT_PROJECT_VERSION: "5"
+    MARKETING_VERSION: "3.0.0"
+    CURRENT_PROJECT_VERSION: "6"
     IPHONEOS_DEPLOYMENT_TARGET: "16.0"
     TARGETED_DEVICE_FAMILY: "1"
     ENABLE_BITCODE: NO
     SWIFT_EMIT_LOC_STRINGS: NO
+
+packages:
+  sherpa-onnx:
+    url: https://github.com/k2-fsa/sherpa-onnx
+    exactVersion: "2.0.4"
 
 targets:
   KaipaiPrompter:
@@ -23,6 +28,13 @@ targets:
     sources:
       - path: KaipaiPrompter/Sources
       - path: KaipaiPrompter/Resources/Assets.xcassets
+      - path: KaipaiPrompter/Resources/SherpaModel
+        type: folder
+        buildPhase: resources
+    dependencies:
+      - package: sherpa-onnx
+        product: sherpa-onnx
+      - sdk: libc++.tbd
     info:
       path: KaipaiPrompter/Resources/Info.plist
       properties:
@@ -45,7 +57,7 @@ targets:
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
         NSCameraUsageDescription: "用于实时美颜取景与录制口播视频，悬浮提词框不会录进成片。"
-        NSMicrophoneUsageDescription: "用于录制口播人声，并在本机实时识别语速以自动滚动提词字幕。"
+        NSMicrophoneUsageDescription: "用于录制口播人声，并驱动本地离线流式 AI 语音跟随提词。"
         NSSpeechRecognitionUsageDescription: "用于识别您的朗读位置，实现提词字幕随语速自动平滑滚动（停顿即停、开口即走）。"
         NSPhotoLibraryAddUsageDescription: "用于将录制完成的美颜口播视频保存到系统相册。"
         NSPhotoLibraryUsageDescription: "用于将录制完成的美颜口播视频保存到系统相册。"

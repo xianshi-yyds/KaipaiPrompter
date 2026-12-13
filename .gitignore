@@ -8,5 +8,6 @@ xcuserdata/
 *.xcscmblueprint
 .DS_Store
 
-# Downloaded Third-Party Frameworks (auto-fetched in GitHub Actions)
+# Downloaded Third-Party Frameworks & ASR Models (auto-fetched in GitHub Actions)
 ThirdParty/
+KaipaiPrompter/Resources/SherpaModel/
