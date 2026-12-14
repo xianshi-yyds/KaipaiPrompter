@@ -7,7 +7,7 @@ import QuartzCore
 import Vision
 import simd
 
-// MARK: - Swift <-> Metal 共享 Uniform 结构（与 BeautyShaders.metal 中的 BeautyUniforms 严格 16 字节对齐，192 bytes）
+// MARK: - Swift <-> Metal 共享 Uniform 结构（与 BeautyShaders.metal 中的 BeautyUniforms 严格 16 字节对齐，240 bytes）
 
 public struct MetalBeautyUniforms {
     // Row 0
@@ -18,9 +18,9 @@ public struct MetalBeautyUniforms {
 
     // Row 1
     public var removePouch: Float = 0
+    public var removeNasolabial: Float = 0
     public var brightEyes: Float = 0
     public var whiteTeeth: Float = 0
-    public var whitenLutIs8x8: Float = 1.0
 
     // Row 2
     public var faceSlimming: Float = 0
@@ -32,13 +32,13 @@ public struct MetalBeautyUniforms {
     public var aspectRatio: Float = 0.5625
     public var faceWidth: Float = 0.45
     public var eyeRadius: Float = 0.05
-    public var hasTeethLut: Float = 0.0
+    public var whitenLutIs8x8: Float = 1.0
 
     // Row 4
     public var hasWhitenLut: Float = 0.0
     public var hasTempLut: Float = 0.0
+    public var hasTeethLut: Float = 0.0
     public var pad0: Float = 0.0
-    public var pad1: Float = 0.0
 
     // Row 5
     public var leftEyeCenter: SIMD2<Float> = .zero
@@ -66,6 +66,18 @@ public struct MetalBeautyUniforms {
 
     // Row 11
     public var rightUnderEyeOuter: SIMD2<Float> = .zero
+    public var leftFoldStart: SIMD2<Float> = .zero
+
+    // Row 12
+    public var leftFoldMid: SIMD2<Float> = .zero
+    public var leftFoldEnd: SIMD2<Float> = .zero
+
+    // Row 13
+    public var rightFoldStart: SIMD2<Float> = .zero
+    public var rightFoldMid: SIMD2<Float> = .zero
+
+    // Row 14
+    public var rightFoldEnd: SIMD2<Float> = .zero
     public var padTail: SIMD2<Float> = .zero
 
     public init() {}
@@ -88,6 +100,12 @@ private struct TrackedFaceAnchors: Sendable {
     var leftUnderEyeOuter: SIMD2<Float>
     var rightUnderEyeInner: SIMD2<Float>
     var rightUnderEyeOuter: SIMD2<Float>
+    var leftFoldStart: SIMD2<Float>
+    var leftFoldMid: SIMD2<Float>
+    var leftFoldEnd: SIMD2<Float>
+    var rightFoldStart: SIMD2<Float>
+    var rightFoldMid: SIMD2<Float>
+    var rightFoldEnd: SIMD2<Float>
     var updatedAt: CFTimeInterval
 
     func smoothed(toward next: TrackedFaceAnchors, alpha: Float = 0.45) -> TrackedFaceAnchors {
@@ -110,6 +128,12 @@ private struct TrackedFaceAnchors: Sendable {
             leftUnderEyeOuter: mix2(leftUnderEyeOuter, next.leftUnderEyeOuter),
             rightUnderEyeInner: mix2(rightUnderEyeInner, next.rightUnderEyeInner),
             rightUnderEyeOuter: mix2(rightUnderEyeOuter, next.rightUnderEyeOuter),
+            leftFoldStart: mix2(leftFoldStart, next.leftFoldStart),
+            leftFoldMid: mix2(leftFoldMid, next.leftFoldMid),
+            leftFoldEnd: mix2(leftFoldEnd, next.leftFoldEnd),
+            rightFoldStart: mix2(rightFoldStart, next.rightFoldStart),
+            rightFoldMid: mix2(rightFoldMid, next.rightFoldMid),
+            rightFoldEnd: mix2(rightFoldEnd, next.rightFoldEnd),
             updatedAt: next.updatedAt
         )
     }
@@ -494,6 +518,7 @@ public final class BeautyFilterEngine: @unchecked Sendable {
         u.skinColdWarm = Float(params.skinColdWarm)
         u.sharpen = Float(params.sharpen)
         u.removePouch = Float(params.removePouch)
+        u.removeNasolabial = Float(params.removeNasolabial)
         u.brightEyes = Float(params.brightEyes)
         u.whiteTeeth = Float(params.whiteTeeth)
         u.whitenLutIs8x8 = whitenIs8x8 ? 1.0 : 0.0
@@ -522,6 +547,12 @@ public final class BeautyFilterEngine: @unchecked Sendable {
             u.leftUnderEyeOuter = face.leftUnderEyeOuter
             u.rightUnderEyeInner = face.rightUnderEyeInner
             u.rightUnderEyeOuter = face.rightUnderEyeOuter
+            u.leftFoldStart = face.leftFoldStart
+            u.leftFoldMid = face.leftFoldMid
+            u.leftFoldEnd = face.leftFoldEnd
+            u.rightFoldStart = face.rightFoldStart
+            u.rightFoldMid = face.rightFoldMid
+            u.rightFoldEnd = face.rightFoldEnd
         } else {
             u.hasFace = 0
         }
@@ -663,9 +694,12 @@ public final class BeautyFilterEngine: @unchecked Sendable {
             return faceW * 0.12
         }()
 
-        // 2. 鼻子中心
+        // 2. 鼻子与鼻翼
         let nosePts = (landmarks.nose?.normalizedPoints ?? []).map(toMetalUV)
         let noseCenter = average(nosePts, fallback: SIMD2<Float>(boxCenter.x, boxCenter.y + faceH * 0.04))
+        let noseLeftX = nosePts.map(\.x).min() ?? (noseCenter.x - faceW * 0.11)
+        let noseRightX = nosePts.map(\.x).max() ?? (noseCenter.x + faceW * 0.11)
+        let noseBottomY = nosePts.map(\.y).max() ?? (noseCenter.y + faceH * 0.07)
 
         // 3. 嘴唇中心与口腔半径
         let lipPts = (landmarks.outerLips?.normalizedPoints ?? []).map(toMetalUV)
@@ -707,14 +741,23 @@ public final class BeautyFilterEngine: @unchecked Sendable {
             let minX = eyePts.map(\.x).min() ?? (center.x - eyeSpanX)
             let maxX = eyePts.map(\.x).max() ?? (center.x + eyeSpanX)
             let bottomY = eyePts.map(\.y).max() ?? (center.y + faceH * 0.03)
-            let dropY = bottomY + faceH * 0.042
+            let dropY = bottomY + faceH * 0.036
             return (
-                SIMD2<Float>(minX + (maxX - minX) * 0.12, dropY),
-                SIMD2<Float>(minX + (maxX - minX) * 0.88, dropY)
+                SIMD2<Float>(minX + (maxX - minX) * 0.08, dropY),
+                SIMD2<Float>(minX + (maxX - minX) * 0.92, dropY)
             )
         }
         let (lUEInner, lUEOuter) = underEyeSegment(from: leftEyePts, center: leftEyeCenter)
         let (rUEInner, rUEOuter) = underEyeSegment(from: rightEyePts, center: rightEyeCenter)
+
+        // 6. 左右法令纹三点弧线（鼻翼外侧 -> 颊侧外弧 -> 嘴角外侧）
+        let lFoldStart = SIMD2<Float>(noseLeftX - faceW * 0.025, noseBottomY - faceH * 0.015)
+        let lFoldEnd = SIMD2<Float>(leftMouth.x - faceW * 0.030, leftMouth.y + faceH * 0.018)
+        let lFoldMid = SIMD2<Float>((lFoldStart.x + lFoldEnd.x) * 0.5 - faceW * 0.034, (lFoldStart.y + lFoldEnd.y) * 0.5 - faceH * 0.008)
+
+        let rFoldStart = SIMD2<Float>(noseRightX + faceW * 0.025, noseBottomY - faceH * 0.015)
+        let rFoldEnd = SIMD2<Float>(rightMouth.x + faceW * 0.030, rightMouth.y + faceH * 0.018)
+        let rFoldMid = SIMD2<Float>((rFoldStart.x + rFoldEnd.x) * 0.5 + faceW * 0.034, (rFoldStart.y + rFoldEnd.y) * 0.5 - faceH * 0.008)
 
         return TrackedFaceAnchors(
             faceWidth: faceW,
@@ -732,6 +775,12 @@ public final class BeautyFilterEngine: @unchecked Sendable {
             leftUnderEyeOuter: lUEOuter,
             rightUnderEyeInner: rUEInner,
             rightUnderEyeOuter: rUEOuter,
+            leftFoldStart: lFoldStart,
+            leftFoldMid: lFoldMid,
+            leftFoldEnd: lFoldEnd,
+            rightFoldStart: rFoldStart,
+            rightFoldMid: rFoldMid,
+            rightFoldEnd: rFoldEnd,
             updatedAt: CACurrentMediaTime()
         )
     }

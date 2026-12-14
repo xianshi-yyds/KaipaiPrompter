@@ -214,6 +214,30 @@ public struct BeautyFilterDrawerView: View {
                             }
                         }
 
+                        beautySliderRow(
+                            title: "去黑眼圈",
+                            icon: "eye.slash",
+                            value: Binding(
+                                get: { cameraManager.beautyParams.removePouch },
+                                set: {
+                                    cameraManager.beautyParams.isEnabled = true
+                                    cameraManager.beautyParams.removePouch = $0
+                                }
+                            )
+                        )
+
+                        beautySliderRow(
+                            title: "去法令纹",
+                            icon: "wand.and.stars",
+                            value: Binding(
+                                get: { cameraManager.beautyParams.removeNasolabial },
+                                set: {
+                                    cameraManager.beautyParams.isEnabled = true
+                                    cameraManager.beautyParams.removeNasolabial = $0
+                                }
+                            )
+                        )
+
                         signedBeautySliderRow(
                             title: "冷暖肤色",
                             icon: "thermometer.medium",
@@ -238,18 +262,6 @@ public struct BeautyFilterDrawerView: View {
                             )
                         )
                     } else {
-                        beautySliderRow(
-                            title: "去黑眼圈",
-                            icon: "eye.slash",
-                            value: Binding(
-                                get: { cameraManager.beautyParams.removePouch },
-                                set: {
-                                    cameraManager.beautyParams.isEnabled = true
-                                    cameraManager.beautyParams.removePouch = $0
-                                }
-                            )
-                        )
-
                         beautySliderRow(
                             title: "亮眼提神",
                             icon: "eye",

@@ -112,6 +112,8 @@ public struct BeautyParameters: Codable, Equatable, Sendable {
     public var sharpen: Double
     /// 开拍 MTFilter_RemovePouchAnatta 去黑眼圈/眼袋 (0.0 ... 1.0)
     public var removePouch: Double
+    /// 开拍暗纹提亮算法 去法令纹 (0.0 ... 1.0)
+    public var removeNasolabial: Double
     /// 开拍 MTFilter_BrightEyeAnatta 亮眼提神 (0.0 ... 1.0)
     public var brightEyes: Double
     /// 开拍 MTFilter_WhiteTeethAnatta TeethWhiteLut 牙齿美白 (0.0 ... 1.0)
@@ -129,7 +131,8 @@ public struct BeautyParameters: Codable, Equatable, Sendable {
         whitenStyle: KaipaiWhitenStyle = .skinLookup512,
         skinColdWarm: Double = 0.0,
         sharpen: Double = 0.25,
-        removePouch: Double = 0.40,
+        removePouch: Double = 0.50,
+        removeNasolabial: Double = 0.50,
         brightEyes: Double = 0.30,
         whiteTeeth: Double = 0.25,
         faceSlimming: Double = 0.28,
@@ -142,6 +145,7 @@ public struct BeautyParameters: Codable, Equatable, Sendable {
         self.skinColdWarm = skinColdWarm
         self.sharpen = sharpen
         self.removePouch = removePouch
+        self.removeNasolabial = removeNasolabial
         self.brightEyes = brightEyes
         self.whiteTeeth = whiteTeeth
         self.faceSlimming = faceSlimming
@@ -156,6 +160,7 @@ public struct BeautyParameters: Codable, Equatable, Sendable {
         skinColdWarm: 0,
         sharpen: 0,
         removePouch: 0,
+        removeNasolabial: 0,
         brightEyes: 0,
         whiteTeeth: 0,
         faceSlimming: 0,
@@ -170,7 +175,8 @@ public struct BeautyParameters: Codable, Equatable, Sendable {
         whitenStyle: .skinLookup512,
         skinColdWarm: 0.0,
         sharpen: 0.25,
-        removePouch: 0.40,
+        removePouch: 0.50,
+        removeNasolabial: 0.50,
         brightEyes: 0.30,
         whiteTeeth: 0.25,
         faceSlimming: 0.28,
@@ -185,7 +191,8 @@ public struct BeautyParameters: Codable, Equatable, Sendable {
         whitenStyle: .ambiance512,
         skinColdWarm: -0.08,
         sharpen: 0.30,
-        removePouch: 0.55,
+        removePouch: 0.65,
+        removeNasolabial: 0.65,
         brightEyes: 0.40,
         whiteTeeth: 0.35,
         faceSlimming: 0.42,
@@ -200,7 +207,8 @@ public struct BeautyParameters: Codable, Equatable, Sendable {
         whitenStyle: .tone7Plus,
         skinColdWarm: 0.08,
         sharpen: 0.40,
-        removePouch: 0.35,
+        removePouch: 0.45,
+        removeNasolabial: 0.45,
         brightEyes: 0.35,
         whiteTeeth: 0.25,
         faceSlimming: 0.20,
@@ -214,6 +222,7 @@ public struct BeautyParameters: Codable, Equatable, Sendable {
             || eyeEnlarging > 0.01
             || skinSmoothing > 0.01
             || removePouch > 0.01
+            || removeNasolabial > 0.01
             || brightEyes > 0.01
             || whiteTeeth > 0.01
     }
@@ -225,6 +234,7 @@ public struct BeautyParameters: Codable, Equatable, Sendable {
             || abs(skinColdWarm) > 0.01
             || sharpen > 0.01
             || removePouch > 0.01
+            || removeNasolabial > 0.01
             || brightEyes > 0.01
             || whiteTeeth > 0.01
             || faceSlimming > 0.01

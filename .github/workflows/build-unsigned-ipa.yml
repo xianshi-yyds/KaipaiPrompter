@@ -87,8 +87,8 @@ jobs:
       - name: 7. Publish Direct IPA to GitHub Releases (手机直链下载免解压)
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v5.0.${{ github.run_number }}
-          name: "拍浩 v5.0.${{ github.run_number }} (纯开拍原版美颜 + AI语音跟随提词)"
+          tag_name: v5.1.${{ github.run_number }}
+          name: "拍浩 v5.1.${{ github.run_number }} (纯开拍美颜 · 修复去黑眼圈 + 新增去法令纹)"
           body: |
             ### v5.0 纯净开拍美颜版核心升级
             - **100% 替换为美图开拍 4.4.75 原版美颜管线**（已彻底移除所有旧剪映美颜与旧 LUT）：

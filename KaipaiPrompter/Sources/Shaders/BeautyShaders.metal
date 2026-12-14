@@ -1,7 +1,7 @@
 #include <metal_stdlib>
 using namespace metal;
 
-// MARK: - 纯净开拍 4.4.75 原版美颜参数结构（严格 16 字节对齐，192 bytes）
+// MARK: - 纯净开拍 4.4.75 原版美颜参数结构（严格 16 字节对齐，240 bytes）
 
 struct BeautyUniforms {
     // Row 0: 开拍 MTFilter_SkinBeautify 核心参数
@@ -12,9 +12,9 @@ struct BeautyUniforms {
 
     // Row 1: 开拍 Anatta 面部精修参数 + LUT 类型标志
     float removePouch;        // 开拍 RemovePouchAnatta 去黑眼圈/眼袋 0..1
+    float removeNasolabial;   // 开拍暗纹提亮算法 去法令纹 0..1
     float brightEyes;         // 开拍 BrightEyeAnatta 亮眼提神 0..1
     float whiteTeeth;         // 开拍 WhiteTeethAnatta TeethWhiteLut 白牙 0..1
-    float whitenLutIs8x8;     // 1.0 = 512x512 (8x8), 0.0 = 64x64 (4x4)
 
     // Row 2: 美型与人脸开关
     float faceSlimming;       // 瘦脸 0..1
@@ -26,13 +26,13 @@ struct BeautyUniforms {
     float aspectRatio;        // width / height
     float faceWidth;          // 归一化人脸宽度
     float eyeRadius;          // 归一化单眼半径
-    float hasTeethLut;        // 1.0 = 已加载 TeethWhiteLut.png
+    float whitenLutIs8x8;     // 1.0 = 512x512 (8x8), 0.0 = 64x64 (4x4)
 
-    // Row 4: LUT 状态标志
+    // Row 4: LUT 加载状态标志
     float hasWhitenLut;       // 1.0 = 已加载美白 LUT
     float hasTempLut;         // 1.0 = 已加载 cold/warm LUT
+    float hasTeethLut;        // 1.0 = 已加载 TeethWhiteLut.png
     float pad0;
-    float pad1;
 
     // Row 5: 双眼中心 (Metal Top-Left UV 0..1)
     float2 leftEyeCenter;
@@ -58,8 +58,20 @@ struct BeautyUniforms {
     float2 leftUnderEyeOuter;
     float2 rightUnderEyeInner;
 
-    // Row 11: 右眼下黑眼圈外侧 & 尾部对齐
+    // Row 11: 右眼下黑眼圈外侧 & 左法令纹起点
     float2 rightUnderEyeOuter;
+    float2 leftFoldStart;
+
+    // Row 12: 左法令纹中点 & 左法令纹终点
+    float2 leftFoldMid;
+    float2 leftFoldEnd;
+
+    // Row 13: 右法令纹起点 & 右法令纹中点
+    float2 rightFoldStart;
+    float2 rightFoldMid;
+
+    // Row 14: 右法令纹终点 & 尾部对齐
+    float2 rightFoldEnd;
     float2 padTail;
 };
 
@@ -174,7 +186,6 @@ static inline float computeKaipaiSkinMask(float3 rgb, float2 uv, constant Beauty
         opacity = min(opacity, 1.0f - (0.3f - val) * 10.0f);
     }
 
-    // MTFilter_SkinBeautify.fs 红蓝门限柔化
     float skinRed = 0.65f;
     float skinBlue = 0.72f;
     float offR = clamp(rgb.r - (skinRed - 0.5f), 0.0f, 1.0f);
@@ -183,7 +194,6 @@ static inline float computeKaipaiSkinMask(float3 rgb, float2 uv, constant Beauty
     alphaRB = max(alphaRB - offB * 0.5f, 0.0f);
     float mask = clamp(opacity * alphaRB, 0.0f, 1.0f);
 
-    // Vision 76点眼睛与嘴唇保护，防止磨皮糊掉睫毛和唇纹
     if (u.hasFace != 0) {
         float aspect = u.aspectRatio;
         float eProtRad = max(0.018f, u.eyeRadius * 0.90f);
@@ -432,7 +442,7 @@ kernel void kpSkinBeautifyKernel(
     skinOutTex.write(float4(clamp(finalRGB, 0.0f, 1.0f), skinMask), gid);
 }
 
-// MARK: - Pass 5: 开拍 Anatta 三合一精修（去黑眼圈 + 亮眼 + TeethWhiteLut 白牙）
+// MARK: - Pass 5: 开拍 Anatta 精修（去黑眼圈 + 去法令纹 + 亮眼 + TeethWhiteLut 白牙）
 
 kernel void kpAnattaFinalKernel(
     texture2d<float, access::sample> skinOutTex  [[texture(0)]],
@@ -460,16 +470,21 @@ kernel void kpAnattaFinalKernel(
 
     float aspect = u.aspectRatio;
 
-    // 1. 开拍 MTFilter_RemovePouchAnatta.fs 原版去黑眼圈/眼袋（Vision 眼下胶囊精准定位）
+    // 1. 开拍 MTFilter_RemovePouchAnatta.fs 原版去黑眼圈/眼袋（已修正 Metal Top-Left UV 向下采样面颊亮肤）
     if (u.removePouch > 0.005f && u.hasFace != 0) {
-        float pouchRad = max(0.016f, u.eyeRadius * 0.58f);
+        float pouchRad = max(0.024f, u.eyeRadius * 0.88f);
         float dL = distToSegmentAspect(uv, u.leftUnderEyeInner,  u.leftUnderEyeOuter,  aspect);
         float dR = distToSegmentAspect(uv, u.rightUnderEyeInner, u.rightUnderEyeOuter, aspect);
-        float pouchMask = (1.0f - smoothstep(pouchRad * 0.25f, pouchRad * 1.15f, min(dL, dR))) * max(skinMask, 0.25f);
+        // 避免渗入上眼睑/眼球
+        float eyeProtRad = max(0.016f, u.eyeRadius * 0.72f);
+        float dEye = min(distAspect(uv, u.leftEyeCenter, aspect), distAspect(uv, u.rightEyeCenter, aspect));
+        float eyeProt = smoothstep(eyeProtRad * 0.65f, eyeProtRad * 1.10f, dEye);
+        float pouchMask = (1.0f - smoothstep(pouchRad * 0.18f, pouchRad * 1.15f, min(dL, dR))) * eyeProt * max(skinMask, 0.35f);
 
-        if (pouchMask > 0.02f) {
-            float2 step1 = float2(0.001042f, 0.000586f);
-            float2 step2 = float2(0.006250f, 0.003516f);
+        if (pouchMask > 0.015f) {
+            float2 step1 = float2(0.0018f, 0.0012f);
+            // Metal Top-Left UV 中 +Y 指向下方苹果肌亮肤（OpenGL 原版为 -Y）
+            float2 step2 = float2(0.0055f, 0.0075f);
             float3 sum1 = float3(0.0f);
             for (int t = -2; t <= 2; ++t) {
                 for (int p = -2; p <= 2; ++p) {
@@ -480,19 +495,62 @@ kernel void kpAnattaFinalKernel(
 
             float3 sum2 = float3(0.0f);
             for (int t = -4; t <= 4; ++t) {
-                for (int p = -4; p <= 0; ++p) {
+                for (int p = 0; p <= 4; ++p) {
                     sum2 += skinOutTex.sample(linSampler, uv + float2(float(t) * step2.x, float(p) * step2.y)).rgb;
                 }
             }
             sum2 *= 0.0222222f;
 
-            float3 imDiff = clamp((sum2 - sum1) * 1.3f + 0.015f * sum2, 0.0f, 0.18f);
-            float3 lifted = min(color + imDiff, float3(1.0f));
+            float3 imDiff = clamp((sum2 - sum1) * 1.85f + 0.045f * sum2, 0.0f, 0.34f);
+            float3 softBase = mix(color, sum1, 0.32f * u.removePouch);
+            float3 lifted = min(softBase + imDiff, float3(1.0f));
             color = mix(color, lifted, u.removePouch * pouchMask);
         }
     }
 
-    // 2. 开拍 MTFilter_BrightEyeAnatta.fs 原版亮眼（Vision 双眼精准定位）
+    // 2. 开拍暗纹提亮算法 去法令纹（Vision 76点鼻翼->颊侧->嘴角三点弧线 + 外侧苹果肌亮肤采样）
+    if (u.removeNasolabial > 0.005f && u.hasFace != 0) {
+        float foldRad = max(0.020f, u.faceWidth * 0.072f);
+        float dLeft = min(
+            distToSegmentAspect(uv, u.leftFoldStart, u.leftFoldMid, aspect),
+            distToSegmentAspect(uv, u.leftFoldMid,   u.leftFoldEnd, aspect)
+        );
+        float dRight = min(
+            distToSegmentAspect(uv, u.rightFoldStart, u.rightFoldMid, aspect),
+            distToSegmentAspect(uv, u.rightFoldMid,   u.rightFoldEnd, aspect)
+        );
+        float dFold = min(dLeft, dRight);
+        float foldMask = (1.0f - smoothstep(foldRad * 0.15f, foldRad * 1.15f, dFold)) * max(skinMask, 0.30f);
+
+        if (foldMask > 0.015f) {
+            // 左侧法令纹向外(-X)取苹果肌亮肤，右侧法令纹向外(+X)取苹果肌亮肤
+            float outwardSign = (dLeft <= dRight) ? -1.0f : 1.0f;
+            float2 stepLocal = float2(0.0020f, 0.0014f);
+            float3 localMean = float3(0.0f);
+            for (int t = -2; t <= 2; ++t) {
+                for (int p = -2; p <= 2; ++p) {
+                    localMean += skinOutTex.sample(linSampler, uv + float2(float(t) * stepLocal.x, float(p) * stepLocal.y)).rgb;
+                }
+            }
+            localMean *= 0.04f;
+
+            float2 cheekOff = float2(outwardSign * max(0.022f, u.faceWidth * 0.085f), -0.006f);
+            float3 cheekRef = float3(0.0f);
+            cheekRef += skinOutTex.sample(linSampler, uv + cheekOff).rgb;
+            cheekRef += skinOutTex.sample(linSampler, uv + cheekOff + float2(0.0f, -0.010f)).rgb;
+            cheekRef += skinOutTex.sample(linSampler, uv + cheekOff + float2(0.0f,  0.010f)).rgb;
+            cheekRef += skinOutTex.sample(linSampler, uv + cheekOff + float2(outwardSign * 0.008f, -0.005f)).rgb;
+            cheekRef += skinOutTex.sample(linSampler, uv + cheekOff + float2(outwardSign * 0.008f,  0.005f)).rgb;
+            cheekRef *= 0.2f;
+
+            float3 foldDiff = clamp((cheekRef - localMean) * 1.75f + 0.035f * cheekRef, 0.0f, 0.30f);
+            float3 smoothFold = mix(color, localMean, 0.38f * u.removeNasolabial);
+            float3 lifted = min(smoothFold + foldDiff, float3(1.0f));
+            color = mix(color, lifted, u.removeNasolabial * foldMask);
+        }
+    }
+
+    // 3. 开拍 MTFilter_BrightEyeAnatta.fs 原版亮眼（Vision 双眼精准定位）
     if (u.brightEyes > 0.005f && u.hasFace != 0) {
         float eyeRad = max(0.018f, u.eyeRadius * 0.95f);
         float dEyeL = distAspect(uv, u.leftEyeCenter, aspect);
@@ -515,7 +573,7 @@ kernel void kpAnattaFinalKernel(
         }
     }
 
-    // 3. 开拍 MTFilter_WhiteTeethAnatta.fs 原版白牙（Vision 口腔精准定位 + TeethWhiteLut.png）
+    // 4. 开拍 MTFilter_WhiteTeethAnatta.fs 原版白牙（Vision 口腔精准定位 + TeethWhiteLut.png）
     if (u.whiteTeeth > 0.005f && u.hasFace != 0 && u.hasTeethLut > 0.5f &&
         u.mouthRadius.x > 0.005f && u.mouthRadius.y > 0.005f) {
         float2 mRel = (uv - u.mouthCenter) / max(u.mouthRadius, float2(0.008f));
