@@ -9,8 +9,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.9"
-    MARKETING_VERSION: "5.1.0"
-    CURRENT_PROJECT_VERSION: "11"
+    MARKETING_VERSION: "6.0.0"
+    CURRENT_PROJECT_VERSION: "12"
     IPHONEOS_DEPLOYMENT_TARGET: "16.0"
     TARGETED_DEVICE_FAMILY: "1"
     ENABLE_BITCODE: NO
@@ -20,6 +20,9 @@ packages:
   sherpa-onnx:
     url: https://github.com/k2-fsa/sherpa-onnx
     exactVersion: "2.0.4"
+  mediapipe:
+    url: https://github.com/google-ai-edge/mediapipe
+    exactVersion: "1.3.0"
 
 targets:
   KaipaiPrompter:
@@ -34,9 +37,16 @@ targets:
       - path: KaipaiPrompter/Resources/SherpaModel
         type: folder
         buildPhase: resources
+      - path: KaipaiPrompter/Resources/MediaPipeModel
+        type: folder
+        buildPhase: resources
     dependencies:
       - package: sherpa-onnx
         product: sherpa-onnx
+      - package: mediapipe
+        product: MediaPipeTasksVision
+      - package: mediapipe
+        product: MediaPipeTasksCommon
       - sdk: libc++.tbd
     info:
       path: KaipaiPrompter/Resources/Info.plist

@@ -142,7 +142,7 @@ public struct BeautyFilterDrawerView: View {
 
                 Spacer()
 
-                Text("开拍 4.4.75 原版")
+                Text("468点3D · 开拍美颜")
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundColor(Color(red: 1.0, green: 0.52, blue: 0.65))
                     .padding(.horizontal, 8)
