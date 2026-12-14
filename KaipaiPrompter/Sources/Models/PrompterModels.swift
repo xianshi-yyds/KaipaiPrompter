@@ -68,119 +68,90 @@ public enum ColorFilterPreset: String, CaseIterable, Codable, Identifiable, Send
     }
 }
 
-// MARK: - 实时自然美颜参数
+// MARK: - 剪映原生美颜参数（纯 SmoothV12 + EffectFaceMakeup 4x LUT + Clarity + FaceWarpX）
 
 public struct BeautyParameters: Codable, Equatable, Sendable {
-    /// GPUPixel 高反差磨皮柔肤 (0.0 ... 1.0)
+    /// 剪映 SmoothV12 高低频磨皮 (0.0 ... 1.0)
     public var skinSmoothing: Double
-    /// GPUPixel 肤色查找表美白 (0.0 ... 1.0)
+    /// 剪映 SmoothV12 暗斑/痘印 LUT 提亮 (0.0 ... 1.0)
+    public var blemishBrighten: Double
+    /// 剪映 EffectFaceMakeup filter_skin LUT 肤色美白 (0.0 ... 1.0)
     public var skinWhitening: Double
-    /// GPUPixel 106点 AI 瘦脸 (0.0 ... 1.0)
-    public var faceSlimming: Double
-    /// GPUPixel 106点 AI 大眼 (0.0 ... 1.0)
-    public var eyeEnlarging: Double
-    /// GPUPixel 106点自然口红 (0.0 ... 1.0)
-    public var lipstick: Double
-    /// GPUPixel 106点元气腮红 (0.0 ... 1.0)
-    public var blusher: Double
-    /// 红润气色 (0.0 ... 1.0)
-    public var rosyComplexion: Double
-    /// AI 去法令纹 (0.0 ... 1.0，基于 Vision 人脸鼻翼-嘴角区域定位柔化提亮)
-    public var nasolabialRemoval: Double
-    /// AI 淡化黑眼圈/泪沟 (0.0 ... 1.0，基于 Vision 眼下区域定位提亮)
-    public var darkCircleRemoval: Double
-    /// 五官清晰锐化 (0.0 ... 1.0)
+    /// 剪映 EffectFaceMakeup temp_min/max LUT 肤色冷暖 (-1.0 ... +1.0)
+    public var skinColdWarm: Double
+    /// 剪映 ClarityAndFoundation 防闪烁清晰度 (0.0 ... 1.0)
     public var clarity: Double
-    /// 叠加色彩滤镜
-    public var filterPreset: ColorFilterPreset
+    /// 剪映 FaceWarpX Catmull-Rom 瘦脸 (0.0 ... 1.0)
+    public var faceSlimming: Double
+    /// 剪映 FaceWarpX Catmull-Rom 大眼 (0.0 ... 1.0)
+    public var eyeEnlarging: Double
     /// 总开关（用于长按对比原图）
     public var isEnabled: Bool
 
     public init(
-        skinSmoothing: Double = 0.56,
-        skinWhitening: Double = 0.36,
-        faceSlimming: Double = 0.38,
-        eyeEnlarging: Double = 0.24,
-        lipstick: Double = 0.16,
-        blusher: Double = 0.14,
-        rosyComplexion: Double = 0.18,
-        nasolabialRemoval: Double = 0.58,
-        darkCircleRemoval: Double = 0.38,
-        clarity: Double = 0.30,
-        filterPreset: ColorFilterPreset = .cleanNatural,
+        skinSmoothing: Double = 0.72,
+        blemishBrighten: Double = 0.70,
+        skinWhitening: Double = 0.50,
+        skinColdWarm: Double = -0.12,
+        clarity: Double = 0.35,
+        faceSlimming: Double = 0.32,
+        eyeEnlarging: Double = 0.20,
         isEnabled: Bool = true
     ) {
         self.skinSmoothing = skinSmoothing
+        self.blemishBrighten = blemishBrighten
         self.skinWhitening = skinWhitening
+        self.skinColdWarm = skinColdWarm
+        self.clarity = clarity
         self.faceSlimming = faceSlimming
         self.eyeEnlarging = eyeEnlarging
-        self.lipstick = lipstick
-        self.blusher = blusher
-        self.rosyComplexion = rosyComplexion
-        self.nasolabialRemoval = nasolabialRemoval
-        self.darkCircleRemoval = darkCircleRemoval
-        self.clarity = clarity
-        self.filterPreset = filterPreset
         self.isEnabled = isEnabled
     }
 
     public static let off = BeautyParameters(
         skinSmoothing: 0,
+        blemishBrighten: 0,
         skinWhitening: 0,
+        skinColdWarm: 0,
+        clarity: 0,
         faceSlimming: 0,
         eyeEnlarging: 0,
-        lipstick: 0,
-        blusher: 0,
-        rosyComplexion: 0,
-        nasolabialRemoval: 0,
-        darkCircleRemoval: 0,
-        clarity: 0,
-        filterPreset: .original,
         isEnabled: false
     )
 
+    /// 剪映自然口播（默认）
     public static let naturalDefault = BeautyParameters(
-        skinSmoothing: 0.56,
-        skinWhitening: 0.36,
-        faceSlimming: 0.38,
-        eyeEnlarging: 0.24,
-        lipstick: 0.16,
-        blusher: 0.14,
-        rosyComplexion: 0.18,
-        nasolabialRemoval: 0.58,
-        darkCircleRemoval: 0.38,
-        clarity: 0.30,
-        filterPreset: .cleanNatural,
-        isEnabled: true
-    )
-
-    public static let goddessPreset = BeautyParameters(
-        skinSmoothing: 0.72,
-        skinWhitening: 0.52,
-        faceSlimming: 0.58,
-        eyeEnlarging: 0.42,
-        lipstick: 0.36,
-        blusher: 0.28,
-        rosyComplexion: 0.24,
-        nasolabialRemoval: 0.72,
-        darkCircleRemoval: 0.52,
+        skinSmoothing: 0.68,
+        blemishBrighten: 0.68,
+        skinWhitening: 0.48,
+        skinColdWarm: -0.10,
         clarity: 0.35,
-        filterPreset: .coolPorcelain,
+        faceSlimming: 0.32,
+        eyeEnlarging: 0.20,
         isEnabled: true
     )
 
+    /// 剪映奶油冷白
+    public static let goddessPreset = BeautyParameters(
+        skinSmoothing: 0.85,
+        blemishBrighten: 0.85,
+        skinWhitening: 0.70,
+        skinColdWarm: -0.24,
+        clarity: 0.28,
+        faceSlimming: 0.48,
+        eyeEnlarging: 0.34,
+        isEnabled: true
+    )
+
+    /// 剪映质感清晰
     public static let crispCreatorPreset = BeautyParameters(
-        skinSmoothing: 0.40,
-        skinWhitening: 0.22,
-        faceSlimming: 0.28,
-        eyeEnlarging: 0.12,
-        lipstick: 0.06,
-        blusher: 0.05,
-        rosyComplexion: 0.12,
-        nasolabialRemoval: 0.48,
-        darkCircleRemoval: 0.32,
-        clarity: 0.42,
-        filterPreset: .studioCinema,
+        skinSmoothing: 0.52,
+        blemishBrighten: 0.55,
+        skinWhitening: 0.32,
+        skinColdWarm: 0.0,
+        clarity: 0.48,
+        faceSlimming: 0.24,
+        eyeEnlarging: 0.14,
         isEnabled: true
     )
 
@@ -188,20 +159,18 @@ public struct BeautyParameters: Codable, Equatable, Sendable {
         guard isEnabled else { return false }
         return faceSlimming > 0.01
             || eyeEnlarging > 0.01
-            || nasolabialRemoval > 0.01
-            || darkCircleRemoval > 0.01
-            || lipstick > 0.01
-            || blusher > 0.01
+            || skinSmoothing > 0.01
     }
 
     public var hasActiveAdjustments: Bool {
         guard isEnabled else { return false }
         return skinSmoothing > 0.01
+            || blemishBrighten > 0.01
             || skinWhitening > 0.01
-            || rosyComplexion > 0.01
+            || abs(skinColdWarm) > 0.01
             || clarity > 0.01
-            || needsFaceLandmarks
-            || filterPreset != .original
+            || faceSlimming > 0.01
+            || eyeEnlarging > 0.01
     }
 }
 

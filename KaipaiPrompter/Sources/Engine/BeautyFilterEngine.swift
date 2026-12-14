@@ -11,18 +11,13 @@ import simd
 
 public struct MetalBeautyUniforms {
     public var skinSmoothing: Float = 0
+    public var blemishBrighten: Float = 0
     public var skinWhitening: Float = 0
-    public var rosyComplexion: Float = 0
-    public var clarity: Float = 0
+    public var skinColdWarm: Float = 0
 
+    public var clarity: Float = 0
     public var faceSlimming: Float = 0
     public var eyeEnlarging: Float = 0
-    public var nasolabialRemoval: Float = 0
-    public var darkCircleRemoval: Float = 0
-
-    public var lipstick: Float = 0
-    public var blusher: Float = 0
-    public var filterPreset: Int32 = 0
     public var hasFace: Int32 = 0
 
     public var aspectRatio: Float = 0.5625
@@ -42,22 +37,8 @@ public struct MetalBeautyUniforms {
     public var rightCheekAnchor: SIMD2<Float> = .zero
     public var rightJawAnchor: SIMD2<Float> = .zero
 
-    public var leftFoldStart: SIMD2<Float> = .zero
-    public var leftFoldMid: SIMD2<Float> = .zero
-    public var leftFoldEnd: SIMD2<Float> = .zero
     public var mouthRadius: SIMD2<Float> = .zero
-
-    public var rightFoldStart: SIMD2<Float> = .zero
-    public var rightFoldMid: SIMD2<Float> = .zero
-    public var rightFoldEnd: SIMD2<Float> = .zero
-    public var leftBlushCenter: SIMD2<Float> = .zero
-
-    public var rightBlushCenter: SIMD2<Float> = .zero
-    public var leftUnderEyeInner: SIMD2<Float> = .zero
-    public var leftUnderEyeOuter: SIMD2<Float> = .zero
-    public var rightUnderEyeInner: SIMD2<Float> = .zero
-    public var rightUnderEyeOuter: SIMD2<Float> = .zero
-    public var chinPoint: SIMD2<Float> = .zero
+    public var padTail: SIMD2<Float> = .zero
 
     public init() {}
 }
@@ -139,13 +120,20 @@ public final class RenderedBeautyFrame: @unchecked Sendable {
 
 public struct ClarityFrameUniforms {
     public var frameIndex: Float = 0.0
-    public var hasLut: Float = 0.0
-    public var pad0: Float = 0.0
-    public var pad1: Float = 0.0
+    public var hasBrightLut: Float = 0.0
+    public var hasSkinLut: Float = 0.0
+    public var hasTempLut: Float = 0.0
 
-    public init(frameIndex: Float = 0.0, hasLut: Float = 0.0) {
+    public init(
+        frameIndex: Float = 0.0,
+        hasBrightLut: Float = 0.0,
+        hasSkinLut: Float = 0.0,
+        hasTempLut: Float = 0.0
+    ) {
         self.frameIndex = frameIndex
-        self.hasLut = hasLut
+        self.hasBrightLut = hasBrightLut
+        self.hasSkinLut = hasSkinLut
+        self.hasTempLut = hasTempLut
     }
 }
 
@@ -171,9 +159,14 @@ public final class BeautyFilterEngine: @unchecked Sendable {
     private var finalComposePipeline: MTLComputePipelineState?
     private var textureCache: CVMetalTextureCache?
 
-    // 剪映原版 512x512 暗斑提亮 3D LUT 纹理（若未找到则用 1x1 占位纹理并由 shader 走曲线回退）
+    // 剪映原版 4 张 3D LUT 纹理（暗斑提亮 + 肤色美白 + 冷暖双 LUT）
     private var brightenLutTexture: MTLTexture?
+    private var skinLutTexture: MTLTexture?
+    private var tempMinLutTexture: MTLTexture?
+    private var tempMaxLutTexture: MTLTexture?
     private var hasBrightenLut: Bool = false
+    private var hasSkinLut: Bool = false
+    private var hasTempLut: Bool = false
 
     // GPU 私有中间纹理池（尺寸变化时重建，零 CPU 拷贝）
     private var texWidth: Int = 0
@@ -243,12 +236,27 @@ public final class BeautyFilterEngine: @unchecked Sendable {
                 self.finalComposePipeline = makePipe("jyFinalComposeKernel")
             }
 
+            let dummy = Self.makeDummy1x1Texture(device: dev)
             if let lut = Self.loadBundledLUTTexture(device: dev, resourceName: "jy_brighten_lut") {
                 self.brightenLutTexture = lut
                 self.hasBrightenLut = true
             } else {
-                self.brightenLutTexture = Self.makeDummy1x1Texture(device: dev)
-                self.hasBrightenLut = false
+                self.brightenLutTexture = dummy
+            }
+            if let lut = Self.loadBundledLUTTexture(device: dev, resourceName: "jy_filter_skin_lut") {
+                self.skinLutTexture = lut
+                self.hasSkinLut = true
+            } else {
+                self.skinLutTexture = dummy
+            }
+            if let tMin = Self.loadBundledLUTTexture(device: dev, resourceName: "jy_temp_min_lut"),
+               let tMax = Self.loadBundledLUTTexture(device: dev, resourceName: "jy_temp_max_lut") {
+                self.tempMinLutTexture = tMin
+                self.tempMaxLutTexture = tMax
+                self.hasTempLut = true
+            } else {
+                self.tempMinLutTexture = dummy
+                self.tempMaxLutTexture = dummy
             }
         }
     }
@@ -352,7 +360,10 @@ public final class BeautyFilterEngine: @unchecked Sendable {
               let pBlur4 = surfaceBlur4Pipeline,
               let pClarity = clarityPrefusionPipeline,
               let pFinal = finalComposePipeline,
-              let lutTex = brightenLutTexture else {
+              let lutBright = brightenLutTexture,
+              let lutSkin = skinLutTexture,
+              let lutTempMin = tempMinLutTexture,
+              let lutTempMax = tempMaxLutTexture else {
             return nil
         }
 
@@ -419,7 +430,9 @@ public final class BeautyFilterEngine: @unchecked Sendable {
         var uniforms = buildUniforms(params: params, width: width, height: height)
         var cf = ClarityFrameUniforms(
             frameIndex: isFirstClarityFrame ? 0.0 : 1.0,
-            hasLut: hasBrightenLut ? 1.0 : 0.0
+            hasBrightLut: hasBrightenLut ? 1.0 : 0.0,
+            hasSkinLut: hasSkinLut ? 1.0 : 0.0,
+            hasTempLut: hasTempLut ? 1.0 : 0.0
         )
         isFirstClarityFrame = false
 
@@ -450,8 +463,7 @@ public final class BeautyFilterEngine: @unchecked Sendable {
         encoder.setBytes(&uniforms, length: uLen, index: 0)
         encoder.dispatchThreadgroups(threadGroups, threadsPerThreadgroup: threadsPerGroup)
 
-        let needsSmoothPasses = (uniforms.skinSmoothing > 0.005)
-            || (uniforms.hasFace != 0 && (uniforms.nasolabialRemoval > 0.005 || uniforms.darkCircleRemoval > 0.005))
+        let needsSmoothPasses = (uniforms.skinSmoothing > 0.005) || (uniforms.blemishBrighten > 0.005)
 
         if needsSmoothPasses {
             // Pass 2: SmoothV12 blur1 (水平 9-tap 双边)
@@ -466,11 +478,11 @@ public final class BeautyFilterEngine: @unchecked Sendable {
             encoder.setTexture(tBlur2, index: 1)
             encoder.dispatchThreadgroups(threadGroups, threadsPerThreadgroup: threadsPerGroup)
 
-            // Pass 4: SmoothV12 blend (暗斑/痘印定向 512x512 LUT 提亮)
+            // Pass 4: SmoothV12 blend (暗斑/痘印定向 brighten.png 512x512 LUT 提亮)
             encoder.setComputePipelineState(pBright)
             encoder.setTexture(tWarped, index: 0)
             encoder.setTexture(tBlur2, index: 1)
-            encoder.setTexture(lutTex, index: 2)
+            encoder.setTexture(lutBright, index: 2)
             encoder.setTexture(tBlend, index: 3)
             encoder.setBytes(&uniforms, length: uLen, index: 0)
             encoder.setBytes(&cf, length: cfLen, index: 1)
@@ -501,15 +513,19 @@ public final class BeautyFilterEngine: @unchecked Sendable {
             encoder.dispatchThreadgroups(threadGroups, threadsPerThreadgroup: threadsPerGroup)
         }
 
-        // Pass 8: SmoothV12 blend2 (PS 线性光高低频) + 局部去纹/美妆/滤镜 + Clarity fusion
+        // Pass 8: 纯剪映合成（SmoothV12 高低频 + filter_skin 美白 LUT + temp 冷暖 LUT + Clarity）
         encoder.setComputePipelineState(pFinal)
         encoder.setTexture(tWarped, index: 0)
         encoder.setTexture(needsSmoothPasses ? tBlend : tWarped, index: 1)
         encoder.setTexture(needsSmoothPasses ? tBlur3 : tWarped, index: 2)
         encoder.setTexture(needsSmoothPasses ? tBlur4 : tWarped, index: 3)
         encoder.setTexture(currGrad, index: 4)
-        encoder.setTexture(outTexture, index: 5)
+        encoder.setTexture(lutSkin, index: 5)
+        encoder.setTexture(lutTempMin, index: 6)
+        encoder.setTexture(lutTempMax, index: 7)
+        encoder.setTexture(outTexture, index: 8)
         encoder.setBytes(&uniforms, length: uLen, index: 0)
+        encoder.setBytes(&cf, length: cfLen, index: 1)
         encoder.dispatchThreadgroups(threadGroups, threadsPerThreadgroup: threadsPerGroup)
 
         encoder.endEncoding()
@@ -529,18 +545,12 @@ public final class BeautyFilterEngine: @unchecked Sendable {
     private func buildUniforms(params: BeautyParameters, width: Int, height: Int) -> MetalBeautyUniforms {
         var u = MetalBeautyUniforms()
         u.skinSmoothing = Float(params.skinSmoothing)
+        u.blemishBrighten = Float(params.blemishBrighten)
         u.skinWhitening = Float(params.skinWhitening)
-        u.rosyComplexion = Float(params.rosyComplexion)
+        u.skinColdWarm = Float(params.skinColdWarm)
         u.clarity = Float(params.clarity)
-
         u.faceSlimming = Float(params.faceSlimming)
         u.eyeEnlarging = Float(params.eyeEnlarging)
-        u.nasolabialRemoval = Float(params.nasolabialRemoval)
-        u.darkCircleRemoval = Float(params.darkCircleRemoval)
-
-        u.lipstick = Float(params.lipstick)
-        u.blusher = Float(params.blusher)
-        u.filterPreset = Self.filterPresetIndex(params.filterPreset)
         u.aspectRatio = Float(width) / Float(max(1, height))
         u.isEnabled = params.isEnabled ? 1.0 : 0.0
 
@@ -557,35 +567,11 @@ public final class BeautyFilterEngine: @unchecked Sendable {
             u.leftJawAnchor = face.leftJawAnchor
             u.rightCheekAnchor = face.rightCheekAnchor
             u.rightJawAnchor = face.rightJawAnchor
-            u.leftFoldStart = face.leftFoldStart
-            u.leftFoldMid = face.leftFoldMid
-            u.leftFoldEnd = face.leftFoldEnd
-            u.rightFoldStart = face.rightFoldStart
-            u.rightFoldMid = face.rightFoldMid
-            u.rightFoldEnd = face.rightFoldEnd
-            u.leftBlushCenter = face.leftBlushCenter
-            u.rightBlushCenter = face.rightBlushCenter
-            u.leftUnderEyeInner = face.leftUnderEyeInner
-            u.leftUnderEyeOuter = face.leftUnderEyeOuter
-            u.rightUnderEyeInner = face.rightUnderEyeInner
-            u.rightUnderEyeOuter = face.rightUnderEyeOuter
-            u.chinPoint = face.chinPoint
         } else {
             u.hasFace = 0
         }
 
         return u
-    }
-
-    private static func filterPresetIndex(_ preset: ColorFilterPreset) -> Int32 {
-        switch preset {
-        case .original: return 0
-        case .cleanNatural: return 1
-        case .coolPorcelain: return 2
-        case .creamySkin: return 3
-        case .peachGlow: return 4
-        case .studioCinema: return 5
-        }
     }
 
     // MARK: - 零拷贝 IOSurface PixelBuffer 复用池

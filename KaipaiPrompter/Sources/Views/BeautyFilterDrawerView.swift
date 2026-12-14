@@ -1,16 +1,16 @@
 import SwiftUI
 
 public enum StudioDrawerTab: String, CaseIterable, Identifiable {
-    case beauty = "美颜"
-    case filter = "滤镜"
+    case beauty = "剪映美颜"
+    case filter = "风格预设"
     case adjust = "调节"
 
     public var id: String { rawValue }
 }
 
 public enum BeautySubSection: String, CaseIterable, Identifiable {
-    case skin = "美肤 · 去纹"
-    case reshapeMakeup = "瘦脸 · 美妆"
+    case skin = "剪映美肤"
+    case reshapeMakeup = "剪映美型"
 
     public var id: String { rawValue }
 }
@@ -143,7 +143,7 @@ public struct BeautyFilterDrawerView: View {
 
                 Spacer()
 
-                Text("Metal 60fps 零拷贝")
+                Text("剪映 SmoothV12 · 4x LUT")
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundColor(Color(red: 0.45, green: 0.92, blue: 0.68))
                     .padding(.horizontal, 8)
@@ -151,13 +151,13 @@ public struct BeautyFilterDrawerView: View {
                     .background(Capsule().fill(Color(red: 0.14, green: 0.62, blue: 0.36).opacity(0.24)))
             }
 
-            // 一键风格预设条
+            // 一键剪映风格预设条
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 10) {
-                    presetChip(title: "无美颜", target: .off)
-                    presetChip(title: "自然推荐", target: .naturalDefault)
-                    presetChip(title: "冷白女神", target: .goddessPreset)
-                    presetChip(title: "清晰博主", target: .crispCreatorPreset)
+                    presetChip(title: "原图", target: .off)
+                    presetChip(title: "剪映自然", target: .naturalDefault)
+                    presetChip(title: "奶油冷白", target: .goddessPreset)
+                    presetChip(title: "质感清晰", target: .crispCreatorPreset)
                 }
             }
 
@@ -165,7 +165,7 @@ public struct BeautyFilterDrawerView: View {
                 VStack(spacing: 10) {
                     if beautySubSection == .skin {
                         beautySliderRow(
-                            title: "磨皮柔肤",
+                            title: "剪映磨皮",
                             icon: "sparkles",
                             value: Binding(
                                 get: { cameraManager.beautyParams.skinSmoothing },
@@ -177,31 +177,7 @@ public struct BeautyFilterDrawerView: View {
                         )
 
                         beautySliderRow(
-                            title: "去法令纹",
-                            icon: "face.smiling",
-                            value: Binding(
-                                get: { cameraManager.beautyParams.nasolabialRemoval },
-                                set: {
-                                    cameraManager.beautyParams.isEnabled = true
-                                    cameraManager.beautyParams.nasolabialRemoval = $0
-                                }
-                            )
-                        )
-
-                        beautySliderRow(
-                            title: "淡黑眼圈",
-                            icon: "eye",
-                            value: Binding(
-                                get: { cameraManager.beautyParams.darkCircleRemoval },
-                                set: {
-                                    cameraManager.beautyParams.isEnabled = true
-                                    cameraManager.beautyParams.darkCircleRemoval = $0
-                                }
-                            )
-                        )
-
-                        beautySliderRow(
-                            title: "美白提亮",
+                            title: "肤色美白",
                             icon: "sun.max",
                             value: Binding(
                                 get: { cameraManager.beautyParams.skinWhitening },
@@ -212,20 +188,32 @@ public struct BeautyFilterDrawerView: View {
                             )
                         )
 
-                        beautySliderRow(
-                            title: "红润气色",
-                            icon: "drop.fill",
+                        signedBeautySliderRow(
+                            title: "肤色冷暖",
+                            icon: "thermometer.medium",
                             value: Binding(
-                                get: { cameraManager.beautyParams.rosyComplexion },
+                                get: { cameraManager.beautyParams.skinColdWarm },
                                 set: {
                                     cameraManager.beautyParams.isEnabled = true
-                                    cameraManager.beautyParams.rosyComplexion = $0
+                                    cameraManager.beautyParams.skinColdWarm = $0
                                 }
                             )
                         )
 
                         beautySliderRow(
-                            title: "五官清晰",
+                            title: "祛暗斑",
+                            icon: "wand.and.stars",
+                            value: Binding(
+                                get: { cameraManager.beautyParams.blemishBrighten },
+                                set: {
+                                    cameraManager.beautyParams.isEnabled = true
+                                    cameraManager.beautyParams.blemishBrighten = $0
+                                }
+                            )
+                        )
+
+                        beautySliderRow(
+                            title: "清晰度",
                             icon: "viewfinder",
                             value: Binding(
                                 get: { cameraManager.beautyParams.clarity },
@@ -237,7 +225,7 @@ public struct BeautyFilterDrawerView: View {
                         )
                     } else {
                         beautySliderRow(
-                            title: "AI 瘦脸",
+                            title: "瘦脸",
                             icon: "face.dashed",
                             value: Binding(
                                 get: { cameraManager.beautyParams.faceSlimming },
@@ -249,37 +237,13 @@ public struct BeautyFilterDrawerView: View {
                         )
 
                         beautySliderRow(
-                            title: "AI 大眼",
+                            title: "大眼",
                             icon: "eye.circle",
                             value: Binding(
                                 get: { cameraManager.beautyParams.eyeEnlarging },
                                 set: {
                                     cameraManager.beautyParams.isEnabled = true
                                     cameraManager.beautyParams.eyeEnlarging = $0
-                                }
-                            )
-                        )
-
-                        beautySliderRow(
-                            title: "自然口红",
-                            icon: "mouth",
-                            value: Binding(
-                                get: { cameraManager.beautyParams.lipstick },
-                                set: {
-                                    cameraManager.beautyParams.isEnabled = true
-                                    cameraManager.beautyParams.lipstick = $0
-                                }
-                            )
-                        )
-
-                        beautySliderRow(
-                            title: "元气腮红",
-                            icon: "heart.circle",
-                            value: Binding(
-                                get: { cameraManager.beautyParams.blusher },
-                                set: {
-                                    cameraManager.beautyParams.isEnabled = true
-                                    cameraManager.beautyParams.blusher = $0
                                 }
                             )
                         )
@@ -333,19 +297,44 @@ public struct BeautyFilterDrawerView: View {
         }
     }
 
-    // MARK: - Tab 2: 色彩滤镜面板
+    private func signedBeautySliderRow(title: String, icon: String, value: Binding<Double>) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: icon)
+                .font(.system(size: 13))
+                .foregroundColor(Color(red: 0.96, green: 0.74, blue: 0.36))
+                .frame(width: 18)
+
+            Text(title)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundColor(.white.opacity(0.9))
+                .frame(width: 58, alignment: .leading)
+
+            Slider(value: value, in: -1.0...1.0)
+                .tint(Color(red: 0.96, green: 0.74, blue: 0.36))
+
+            Text(String(format: "%+d", Int(round(value.wrappedValue * 100))))
+                .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                .foregroundColor(.white.opacity(0.8))
+                .frame(width: 36, alignment: .trailing)
+        }
+    }
+
+    // MARK: - Tab 2: 剪映原生美颜风格预设
 
     private var filterPresetsContent: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 14) {
-                ForEach(ColorFilterPreset.allCases) { preset in
-                    let isSelected = cameraManager.beautyParams.isEnabled
-                        && cameraManager.beautyParams.filterPreset == preset
-                    let rgb = preset.badgeColorHex
-
+        let presets: [(String, BeautyParameters, (Double, Double, Double))] = [
+            ("原图", .off, (0.45, 0.48, 0.55)),
+            ("剪映自然", .naturalDefault, (0.32, 0.72, 0.95)),
+            ("奶油冷白", .goddessPreset, (0.72, 0.80, 1.00)),
+            ("质感清晰", .crispCreatorPreset, (0.95, 0.72, 0.36))
+        ]
+        return ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 16) {
+                ForEach(presets, id: \.0) { item in
+                    let isSelected = (cameraManager.beautyParams == item.1)
+                    let rgb = item.2
                     Button {
-                        cameraManager.beautyParams.isEnabled = true
-                        cameraManager.beautyParams.filterPreset = preset
+                        cameraManager.beautyParams = item.1
                     } label: {
                         VStack(spacing: 8) {
                             ZStack {
@@ -368,15 +357,13 @@ public struct BeautyFilterDrawerView: View {
                                                 lineWidth: isSelected ? 2.5 : 1
                                             )
                                     )
-
                                 if isSelected {
                                     Image(systemName: "checkmark")
                                         .font(.system(size: 16, weight: .bold))
                                         .foregroundColor(.white)
                                 }
                             }
-
-                            Text(preset.title)
+                            Text(item.0)
                                 .font(.system(size: 12, weight: isSelected ? .bold : .medium))
                                 .foregroundColor(isSelected ? .white : .white.opacity(0.75))
                         }

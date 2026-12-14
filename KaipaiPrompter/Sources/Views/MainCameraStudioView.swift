@@ -282,7 +282,7 @@ public struct MainCameraStudioView: View {
                 bottomFeatureButton(
                     icon: "camera.filters",
                     title: "滤镜",
-                    isActive: cameraManager.beautyParams.isEnabled && cameraManager.beautyParams.filterPreset != .original
+                    isActive: cameraManager.beautyParams.isEnabled && (cameraManager.beautyParams.skinWhitening > 0.01 || abs(cameraManager.beautyParams.skinColdWarm) > 0.01)
                 ) {
                     activeDrawerTab = .filter
                     withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
