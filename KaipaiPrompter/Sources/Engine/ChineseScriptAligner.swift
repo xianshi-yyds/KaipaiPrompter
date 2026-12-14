@@ -218,7 +218,8 @@ public struct ChineseScriptAligner: Sendable {
         recognizedTranscript: String,
         currentCursor: Int,
         elapsedSinceLastMatch: TimeInterval = 0,
-        allowRedoVoiceCommand: Bool = true
+        allowRedoVoiceCommand: Bool = true,
+        visibleTokenRange: Range<Int>? = nil
     ) -> SpeechAlignmentOutcome {
         guard !tokens.isEmpty else {
             return SpeechAlignmentOutcome(cursorTokenIndex: 0, matched: false, triggeredRedoCommand: false, jumpedAcrossSentences: false, confidence: 0)
@@ -252,9 +253,17 @@ public struct ChineseScriptAligner: Sendable {
             return SpeechAlignmentOutcome(cursorTokenIndex: cleanCursor, matched: false, triggeredRedoCommand: false, jumpedAcrossSentences: false, confidence: 0)
         }
 
-        // 3. 阶段一：近邻舒适区多尺度匹配 (前 5 字 ~ 后 58 字，覆盖当前句与紧接的 2~3 句！极温和距离衰减)
-        let nearStart = max(0, cleanCursor - 5)
-        let nearEnd = min(tokens.count, cleanCursor + 58)
+        // 3. 阶段一：近邻舒适区多尺度匹配（结合剪映 setSpeechTrackingRange 可见区滑动窗口防跳行）
+        var nearStart = max(0, cleanCursor - 5)
+        var nearEnd = min(tokens.count, cleanCursor + 58)
+        if let vis = visibleTokenRange, !vis.isEmpty {
+            let clampedVisStart = max(0, vis.lowerBound - 4)
+            let clampedVisEnd = min(tokens.count, vis.upperBound + 24)
+            if cleanCursor >= clampedVisStart && cleanCursor <= clampedVisEnd {
+                nearStart = max(nearStart, clampedVisStart)
+                nearEnd = min(tokens.count, max(nearEnd, clampedVisEnd))
+            }
+        }
         let nearScales = candidateWindowSizes(for: filteredRec.count, includeShort2: cleanCursor < 6)
 
         if let nearHit = searchBestLocalAlignment(

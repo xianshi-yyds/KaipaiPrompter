@@ -1,6 +1,7 @@
 import CoreGraphics
 import CoreVideo
 import Foundation
+import ImageIO
 import Metal
 import QuartzCore
 import Vision
@@ -136,10 +137,17 @@ public final class RenderedBeautyFrame: @unchecked Sendable {
     }
 }
 
-/// 100% 纯原生 Apple Metal 零拷贝一体化美颜管线 (v2.1)：
+public struct ClarityFrameUniforms {
+    public var frameIndex: Float = 0.0
+    public var hasLut: Float = 0.0
+    public var pad0: Float = 0.0
+    public var pad1: Float = 0.0
+}
+
+/// 100% 纯原生 Apple Metal 零拷贝多 Pass 剪映原生美颜管线 (v4.0)：
 /// - 0 次 `glReadPixels`，0 字节 CPU 像素拷贝；
-/// - 单 Pass GPU Compute Kernel (< 2ms @ 1080p) 同时完成：
-///   肤色保边双边磨皮、通透美白、AI 瘦脸、AI 大眼、AI 去法令纹、淡黑眼圈、防染牙口红、元气腮红与 6 款口播滤镜；
+/// - 完整移植剪映 `SmoothV12` (8-Pass 双边方差保边 + 暗斑 LUT 提亮 + 双级 36-tap 表面模糊 + PS 线性光高低频分离)
+///   + 剪映 `ClarityAndFoundation` (奇偶帧 Ping-Pong 防闪烁清晰度) + 剪映 `FaceWarpX` (9-tap Catmull-Rom 形变重采样)；
 /// - 异步降采样 Apple Vision 76 点人脸关键点追踪（跑在 iPhone 神经网络引擎 ANE，绝不阻塞视频帧）。
 public final class BeautyFilterEngine: @unchecked Sendable {
 
@@ -148,8 +156,33 @@ public final class BeautyFilterEngine: @unchecked Sendable {
 
     public let metalDevice: MTLDevice?
     public let commandQueue: MTLCommandQueue?
-    private var computePipeline: MTLComputePipelineState?
+    private var warpMaskPipeline: MTLComputePipelineState?
+    private var bilateralHPipeline: MTLComputePipelineState?
+    private var bilateralVPipeline: MTLComputePipelineState?
+    private var blemishBrightenPipeline: MTLComputePipelineState?
+    private var surfaceBlur3Pipeline: MTLComputePipelineState?
+    private var surfaceBlur4Pipeline: MTLComputePipelineState?
+    private var clarityPrefusionPipeline: MTLComputePipelineState?
+    private var finalComposePipeline: MTLComputePipelineState?
     private var textureCache: CVMetalTextureCache?
+
+    // 剪映原版 512x512 暗斑提亮 3D LUT 纹理（若未找到则用 1x1 占位纹理并由 shader 走曲线回退）
+    private var brightenLutTexture: MTLTexture?
+    private var hasBrightenLut: Bool = false
+
+    // GPU 私有中间纹理池（尺寸变化时重建，零 CPU 拷贝）
+    private var texWidth: Int = 0
+    private var texHeight: Int = 0
+    private var warpedTex: MTLTexture?
+    private var blur1Tex: MTLTexture?
+    private var blur2Tex: MTLTexture?
+    private var blendTex: MTLTexture?
+    private var blur3Tex: MTLTexture?
+    private var blur4Tex: MTLTexture?
+    private var gradTexA: MTLTexture?
+    private var gradTexB: MTLTexture?
+    private var isFirstClarityFrame: Bool = true
+    private var isOddClarityFrame: Bool = true
 
     private var pixelBufferPool: CVPixelBufferPool?
     private var poolWidth: Int = 0
@@ -190,16 +223,113 @@ public final class BeautyFilterEngine: @unchecked Sendable {
             CVMetalTextureCacheCreate(kCFAllocatorDefault, nil, dev, nil, &cache)
             self.textureCache = cache
 
-            if let library = dev.makeDefaultLibrary(),
-               let kernelFn = library.makeFunction(name: "beautyRetouchKernel") {
-                self.computePipeline = try? dev.makeComputePipelineState(function: kernelFn)
+            if let library = dev.makeDefaultLibrary() {
+                func makePipe(_ name: String) -> MTLComputePipelineState? {
+                    guard let fn = library.makeFunction(name: name) else { return nil }
+                    return try? dev.makeComputePipelineState(function: fn)
+                }
+                self.warpMaskPipeline = makePipe("jyWarpAndSkinMaskKernel")
+                self.bilateralHPipeline = makePipe("jyBilateralHKernel")
+                self.bilateralVPipeline = makePipe("jyBilateralVKernel")
+                self.blemishBrightenPipeline = makePipe("jyBlemishBrightenKernel")
+                self.surfaceBlur3Pipeline = makePipe("jySurfaceBlur3Kernel")
+                self.surfaceBlur4Pipeline = makePipe("jySurfaceBlur4Kernel")
+                self.clarityPrefusionPipeline = makePipe("jyClarityPrefusionKernel")
+                self.finalComposePipeline = makePipe("jyFinalComposeKernel")
+            }
+
+            if let lut = Self.loadBundledLUTTexture(device: dev, resourceName: "jy_brighten_lut") {
+                self.brightenLutTexture = lut
+                self.hasBrightenLut = true
+            } else {
+                self.brightenLutTexture = Self.makeDummy1x1Texture(device: dev)
+                self.hasBrightenLut = false
             }
         }
     }
 
-    /// 零拷贝处理单帧 32BGRA `CVPixelBuffer`：
-    /// - 在 GPU 上直接渲染出美颜后的 `RenderedBeautyFrame`（含 `MTLTexture` 与同一份显存的 `CVPixelBuffer`）；
-    /// - `onGPUCompleted` 在 GPU 完成写入该 `CVPixelBuffer` 后异步回调（供录像编码安全入队，绝不阻塞预览帧率！）。
+    private static func loadBundledLUTTexture(device: MTLDevice, resourceName: String) -> MTLTexture? {
+        let url = Bundle.main.url(forResource: resourceName, withExtension: "png", subdirectory: "BeautyLUT")
+            ?? Bundle.main.url(forResource: resourceName, withExtension: "png")
+        guard let fileURL = url,
+              let src = CGImageSourceCreateWithURL(fileURL as CFURL, nil),
+              let cgImage = CGImageSourceCreateImageAtIndex(src, 0, nil) else {
+            return nil
+        }
+
+        let w = cgImage.width
+        let h = cgImage.height
+        let bytesPerRow = w * 4
+        var rgba = [UInt8](repeating: 255, count: h * bytesPerRow)
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        guard let ctx = CGContext(
+            data: &rgba,
+            width: w,
+            height: h,
+            bitsPerComponent: 8,
+            bytesPerRow: bytesPerRow,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else {
+            return nil
+        }
+        ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: w, height: h))
+
+        let desc = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: .rgba8Unorm,
+            width: w,
+            height: h,
+            mipmapped: false
+        )
+        desc.usage = [.shaderRead]
+        guard let tex = device.makeTexture(descriptor: desc) else { return nil }
+        tex.replace(
+            region: MTLRegionMake2D(0, 0, w, h),
+            mipmapLevel: 0,
+            withBytes: rgba,
+            bytesPerRow: bytesPerRow
+        )
+        return tex
+    }
+
+    private static func makeDummy1x1Texture(device: MTLDevice) -> MTLTexture? {
+        let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: 1, height: 1, mipmapped: false)
+        desc.usage = [.shaderRead]
+        guard let tex = device.makeTexture(descriptor: desc) else { return nil }
+        var px: [UInt8] = [255, 255, 255, 255]
+        tex.replace(region: MTLRegionMake2D(0, 0, 1, 1), mipmapLevel: 0, withBytes: &px, bytesPerRow: 4)
+        return tex
+    }
+
+    private func ensureIntermediateTextures(width: Int, height: Int) -> Bool {
+        if texWidth == width && texHeight == height && warpedTex != nil && gradTexB != nil {
+            return true
+        }
+        guard let dev = metalDevice else { return false }
+        let desc = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: .rgba8Unorm,
+            width: width,
+            height: height,
+            mipmapped: false
+        )
+        desc.usage = [.shaderRead, .shaderWrite]
+        desc.storageMode = .private
+
+        warpedTex = dev.makeTexture(descriptor: desc)
+        blur1Tex  = dev.makeTexture(descriptor: desc)
+        blur2Tex  = dev.makeTexture(descriptor: desc)
+        blendTex  = dev.makeTexture(descriptor: desc)
+        blur3Tex  = dev.makeTexture(descriptor: desc)
+        blur4Tex  = dev.makeTexture(descriptor: desc)
+        gradTexA  = dev.makeTexture(descriptor: desc)
+        gradTexB  = dev.makeTexture(descriptor: desc)
+        texWidth = width
+        texHeight = height
+        isFirstClarityFrame = true
+        return warpedTex != nil && blur4Tex != nil && gradTexB != nil
+    }
+
+    /// 零拷贝处理单帧 32BGRA `CVPixelBuffer`（8-Pass 剪映原生美颜管线）
     public func processPixelBuffer(
         _ inputPixelBuffer: CVPixelBuffer,
         onGPUCompleted: ((CVPixelBuffer) -> Void)? = nil
@@ -209,18 +339,24 @@ public final class BeautyFilterEngine: @unchecked Sendable {
         guard width > 0, height > 0,
               let cache = textureCache,
               let queue = commandQueue,
-              let pipeline = computePipeline else {
+              let pWarp = warpMaskPipeline,
+              let pBlurH = bilateralHPipeline,
+              let pBlurV = bilateralVPipeline,
+              let pBright = blemishBrightenPipeline,
+              let pBlur3 = surfaceBlur3Pipeline,
+              let pBlur4 = surfaceBlur4Pipeline,
+              let pClarity = clarityPrefusionPipeline,
+              let pFinal = finalComposePipeline,
+              let lutTex = brightenLutTexture else {
             return nil
         }
 
         let params = self.parameters
 
-        // 只要开启了任何人脸相关效果（瘦脸/大眼/去法令纹/淡黑眼圈/口红/腮红），异步每 3 帧更新人脸关键点
         if params.isEnabled && params.needsFaceLandmarks {
             scheduleAsyncFaceTrackingIfNeeded(for: inputPixelBuffer)
         }
 
-        // 1. 零拷贝映射输入纹理
         var inTexRefOpt: CVMetalTexture?
         let inStatus = CVMetalTextureCacheCreateTextureFromImage(
             kCFAllocatorDefault,
@@ -239,14 +375,21 @@ public final class BeautyFilterEngine: @unchecked Sendable {
             return nil
         }
 
-        // 若总开关关闭（对比原图）且无需任何滤镜，直接零开销透传输入帧本身！
         if !params.isEnabled || !params.hasActiveAdjustments {
             onGPUCompleted?(inputPixelBuffer)
             return RenderedBeautyFrame(pixelBuffer: inputPixelBuffer, texture: inTexture, metalTexture: inTexRef)
         }
 
-        // 2. 从 IOSurface 缓冲池取出零拷贝输出 CVPixelBuffer 并映射为可写 MTLTexture
-        guard let outputPixelBuffer = dequeueOutputPixelBuffer(width: width, height: height) else {
+        guard ensureIntermediateTextures(width: width, height: height),
+              let tWarped = warpedTex,
+              let tBlur1 = blur1Tex,
+              let tBlur2 = blur2Tex,
+              let tBlend = blendTex,
+              let tBlur3 = blur3Tex,
+              let tBlur4 = blur4Tex,
+              let tGradA = gradTexA,
+              let tGradB = gradTexB,
+              let outputPixelBuffer = dequeueOutputPixelBuffer(width: width, height: height) else {
             return nil
         }
 
@@ -268,18 +411,21 @@ public final class BeautyFilterEngine: @unchecked Sendable {
             return nil
         }
 
-        // 3. 打包 Uniforms 并派发单 Pass Metal Compute Kernel
         var uniforms = buildUniforms(params: params, width: width, height: height)
+        var cf = ClarityFrameUniforms(
+            frameIndex: isFirstClarityFrame ? 0.0 : 1.0,
+            hasLut: hasBrightenLut ? 1.0 : 0.0
+        )
+        isFirstClarityFrame = false
+
+        let lastGrad = isOddClarityFrame ? tGradB : tGradA
+        let currGrad = isOddClarityFrame ? tGradA : tGradB
+        isOddClarityFrame.toggle()
 
         guard let commandBuffer = queue.makeCommandBuffer(),
               let encoder = commandBuffer.makeComputeCommandEncoder() else {
             return nil
         }
-
-        encoder.setComputePipelineState(pipeline)
-        encoder.setTexture(inTexture, index: 0)
-        encoder.setTexture(outTexture, index: 1)
-        encoder.setBytes(&uniforms, length: MemoryLayout<MetalBeautyUniforms>.stride, index: 0)
 
         let tgW = 16
         let tgH = 16
@@ -289,10 +435,80 @@ public final class BeautyFilterEngine: @unchecked Sendable {
             height: (height + tgH - 1) / tgH,
             depth: 1
         )
+        let uLen = MemoryLayout<MetalBeautyUniforms>.stride
+        let cfLen = MemoryLayout<ClarityFrameUniforms>.stride
+
+        // Pass 1: FaceWarpX (Catmull-Rom) + SmoothV12 SkinMask
+        encoder.setComputePipelineState(pWarp)
+        encoder.setTexture(inTexture, index: 0)
+        encoder.setTexture(tWarped, index: 1)
+        encoder.setBytes(&uniforms, length: uLen, index: 0)
         encoder.dispatchThreadgroups(threadGroups, threadsPerThreadgroup: threadsPerGroup)
+
+        let needsSmoothPasses = (uniforms.skinSmoothing > 0.005)
+            || (uniforms.hasFace != 0 && (uniforms.nasolabialRemoval > 0.005 || uniforms.darkCircleRemoval > 0.005))
+
+        if needsSmoothPasses {
+            // Pass 2: SmoothV12 blur1 (水平 9-tap 双边)
+            encoder.setComputePipelineState(pBlurH)
+            encoder.setTexture(tWarped, index: 0)
+            encoder.setTexture(tBlur1, index: 1)
+            encoder.dispatchThreadgroups(threadGroups, threadsPerThreadgroup: threadsPerGroup)
+
+            // Pass 3: SmoothV12 blur2 (垂直 9-tap 双边 + 局部方差 varColor)
+            encoder.setComputePipelineState(pBlurV)
+            encoder.setTexture(tBlur1, index: 0)
+            encoder.setTexture(tBlur2, index: 1)
+            encoder.dispatchThreadgroups(threadGroups, threadsPerThreadgroup: threadsPerGroup)
+
+            // Pass 4: SmoothV12 blend (暗斑/痘印定向 512x512 LUT 提亮)
+            encoder.setComputePipelineState(pBright)
+            encoder.setTexture(tWarped, index: 0)
+            encoder.setTexture(tBlur2, index: 1)
+            encoder.setTexture(lutTex, index: 2)
+            encoder.setTexture(tBlend, index: 3)
+            encoder.setBytes(&uniforms, length: uLen, index: 0)
+            encoder.setBytes(&cf, length: cfLen, index: 1)
+            encoder.dispatchThreadgroups(threadGroups, threadsPerThreadgroup: threadsPerGroup)
+
+            // Pass 5: SmoothV12 blur3 (36-tap 多尺度星形表面模糊 valueFactor=50.0)
+            encoder.setComputePipelineState(pBlur3)
+            encoder.setTexture(tBlend, index: 0)
+            encoder.setTexture(tWarped, index: 1)
+            encoder.setTexture(tBlur3, index: 2)
+            encoder.dispatchThreadgroups(threadGroups, threadsPerThreadgroup: threadsPerGroup)
+
+            // Pass 6: SmoothV12 blur4 (36-tap 二次表面模糊 valueFactor=25.0)
+            encoder.setComputePipelineState(pBlur4)
+            encoder.setTexture(tBlur3, index: 0)
+            encoder.setTexture(tWarped, index: 1)
+            encoder.setTexture(tBlur4, index: 2)
+            encoder.dispatchThreadgroups(threadGroups, threadsPerThreadgroup: threadsPerGroup)
+        }
+
+        // Pass 7: ClarityAndFoundation prefusion (奇偶帧 Ping-Pong 防闪烁时域梯度)
+        if uniforms.clarity > 0.005 {
+            encoder.setComputePipelineState(pClarity)
+            encoder.setTexture(tWarped, index: 0)
+            encoder.setTexture(lastGrad, index: 1)
+            encoder.setTexture(currGrad, index: 2)
+            encoder.setBytes(&cf, length: cfLen, index: 0)
+            encoder.dispatchThreadgroups(threadGroups, threadsPerThreadgroup: threadsPerGroup)
+        }
+
+        // Pass 8: SmoothV12 blend2 (PS 线性光高低频) + 局部去纹/美妆/滤镜 + Clarity fusion
+        encoder.setComputePipelineState(pFinal)
+        encoder.setTexture(tWarped, index: 0)
+        encoder.setTexture(needsSmoothPasses ? tBlend : tWarped, index: 1)
+        encoder.setTexture(needsSmoothPasses ? tBlur3 : tWarped, index: 2)
+        encoder.setTexture(needsSmoothPasses ? tBlur4 : tWarped, index: 3)
+        encoder.setTexture(currGrad, index: 4)
+        encoder.setTexture(outTexture, index: 5)
+        encoder.setBytes(&uniforms, length: uLen, index: 0)
+        encoder.dispatchThreadgroups(threadGroups, threadsPerThreadgroup: threadsPerGroup)
+
         encoder.endEncoding()
 
-        // 保持输入/输出 CVMetalTexture 引用直到 GPU 执行结束，并在完成后异步通知录像编码器
         commandBuffer.addCompletedHandler { _ in
             _ = inTexRef
             _ = outTexRef

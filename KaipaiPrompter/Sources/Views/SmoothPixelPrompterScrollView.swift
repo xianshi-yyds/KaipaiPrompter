@@ -12,6 +12,7 @@ public struct SmoothPixelPrompterScrollView: UIViewRepresentable {
     public var fontSize: CGFloat
     public var isMirrored: Bool
     public var isTrackingActive: Bool
+    public var onVisibleCharRangeChanged: ((Int, Int) -> Void)?
     public var onTapCharOffset: (Int) -> Void
 
     public init(
@@ -20,6 +21,7 @@ public struct SmoothPixelPrompterScrollView: UIViewRepresentable {
         fontSize: CGFloat,
         isMirrored: Bool,
         isTrackingActive: Bool,
+        onVisibleCharRangeChanged: ((Int, Int) -> Void)? = nil,
         onTapCharOffset: @escaping (Int) -> Void
     ) {
         self.text = text
@@ -27,11 +29,12 @@ public struct SmoothPixelPrompterScrollView: UIViewRepresentable {
         self.fontSize = fontSize
         self.isMirrored = isMirrored
         self.isTrackingActive = isTrackingActive
+        self.onVisibleCharRangeChanged = onVisibleCharRangeChanged
         self.onTapCharOffset = onTapCharOffset
     }
 
     public func makeCoordinator() -> Coordinator {
-        Coordinator(onTapCharOffset: onTapCharOffset)
+        Coordinator(onTapCharOffset: onTapCharOffset, onVisibleCharRangeChanged: onVisibleCharRangeChanged)
     }
 
     public func makeUIView(context: Context) -> UITextView {
@@ -56,6 +59,7 @@ public struct SmoothPixelPrompterScrollView: UIViewRepresentable {
 
     public func updateUIView(_ uiView: UITextView, context: Context) {
         context.coordinator.onTapCharOffset = onTapCharOffset
+        context.coordinator.onVisibleCharRangeChanged = onVisibleCharRangeChanged
         context.coordinator.update(
             textView: uiView,
             text: text,
@@ -74,6 +78,7 @@ public struct SmoothPixelPrompterScrollView: UIViewRepresentable {
 
     public final class Coordinator: NSObject, UITextViewDelegate {
         var onTapCharOffset: (Int) -> Void
+        var onVisibleCharRangeChanged: ((Int, Int) -> Void)?
         private weak var textView: UITextView?
         private var displayLink: CADisplayLink?
 
@@ -81,14 +86,19 @@ public struct SmoothPixelPrompterScrollView: UIViewRepresentable {
         private var lastRenderedCursor: Int = -1
         private var lastRenderedFontSize: CGFloat = -1
         private var lastTimestamp: CFTimeInterval = 0
+        private var lastReportedVisibleRange: (Int, Int) = (-1, -1)
 
         private var targetOffsetY: CGFloat = 0
         private var isTrackingActive: Bool = false
         private var isUserDragging: Bool = false
         private var userDragCooldownUntil: CFTimeInterval = 0
 
-        init(onTapCharOffset: @escaping (Int) -> Void) {
+        init(
+            onTapCharOffset: @escaping (Int) -> Void,
+            onVisibleCharRangeChanged: ((Int, Int) -> Void)? = nil
+        ) {
             self.onTapCharOffset = onTapCharOffset
+            self.onVisibleCharRangeChanged = onVisibleCharRangeChanged
             super.init()
         }
 
@@ -164,12 +174,34 @@ public struct SmoothPixelPrompterScrollView: UIViewRepresentable {
                 lastRenderedCursor = cursorCharOffset
                 lastRenderedFontSize = fontSize
 
-                // 精确计算当前朗读字符的目标 Y 像素位置（含行内横向连续进度插值！）
+                // 剪映 PromptPanelViewModel 核心体验：视觉超前 3 字预滚（Math.min(iB + 3, len - 1)），保持眼睛预判感
                 if cursorCharOffset == 0 {
                     targetOffsetY = 0
                 } else {
-                    targetOffsetY = computeTargetScrollY(in: textView, text: text, charOffset: cursorCharOffset)
+                    let lookaheadOffset = min(text.count, cursorCharOffset + 3)
+                    targetOffsetY = computeTargetScrollY(in: textView, text: text, charOffset: lookaheadOffset)
                 }
+                reportVisibleRangeIfNeeded(in: textView)
+            }
+        }
+
+        private func reportVisibleRangeIfNeeded(in tv: UITextView) {
+            guard !lastRenderedText.isEmpty, tv.bounds.height > 20, let cb = onVisibleCharRangeChanged else { return }
+            let topPt = CGPoint(x: 16, y: max(0, tv.contentOffset.y + 8))
+            let botPt = CGPoint(x: max(16, tv.bounds.width - 16), y: max(0, tv.contentOffset.y + tv.bounds.height - 8))
+            guard let topPos = tv.closestPosition(to: topPt),
+                  let botPos = tv.closestPosition(to: botPt) else { return }
+            let startU16 = max(0, min(lastRenderedText.utf16.count, tv.offset(from: tv.beginningOfDocument, to: topPos)))
+            let endU16 = max(startU16, min(lastRenderedText.utf16.count, tv.offset(from: tv.beginningOfDocument, to: botPos)))
+            let sIdx = lastRenderedText.utf16.index(lastRenderedText.utf16.startIndex, offsetBy: startU16)
+            let eIdx = lastRenderedText.utf16.index(lastRenderedText.utf16.startIndex, offsetBy: endU16)
+            guard let cStart = String.Index(sIdx, within: lastRenderedText),
+                  let cEnd = String.Index(eIdx, within: lastRenderedText) else { return }
+            let startChar = lastRenderedText.distance(from: lastRenderedText.startIndex, to: cStart)
+            let endChar = lastRenderedText.distance(from: lastRenderedText.startIndex, to: cEnd)
+            if abs(startChar - lastReportedVisibleRange.0) >= 2 || abs(endChar - lastReportedVisibleRange.1) >= 2 {
+                lastReportedVisibleRange = (startChar, endChar)
+                cb(startChar, endChar)
             }
         }
 
@@ -309,13 +341,16 @@ public struct SmoothPixelPrompterScrollView: UIViewRepresentable {
         public func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
             if !decelerate {
                 isUserDragging = false
-                userDragCooldownUntil = CACurrentMediaTime() + 0.7
+                // 对应剪映 ScrollTextView.java: 松手延迟 400ms 自动恢复跟读滚动
+                userDragCooldownUntil = CACurrentMediaTime() + 0.40
+                if let tv = textView { reportVisibleRangeIfNeeded(in: tv) }
             }
         }
 
         public func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
             isUserDragging = false
-            userDragCooldownUntil = CACurrentMediaTime() + 0.7
+            userDragCooldownUntil = CACurrentMediaTime() + 0.40
+            if let tv = textView { reportVisibleRangeIfNeeded(in: tv) }
         }
     }
 }

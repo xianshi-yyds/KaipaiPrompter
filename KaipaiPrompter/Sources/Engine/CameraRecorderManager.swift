@@ -120,7 +120,7 @@ public final class CameraRecorderManager: NSObject, ObservableObject {
                 self.cameraAuthorized = camGranted
                 self.micAuthorized = micGranted
                 if !camGranted {
-                    self.permissionAlertMessage = "请在系统「设置 → 开拍提词」中开启相机权限，以便预览美颜与录制视频。"
+                    self.permissionAlertMessage = "请在系统「设置 → 拍浩」中开启相机权限，以便预览美颜与录制视频。"
                 } else if !micGranted {
                     self.permissionAlertMessage = "未开启麦克风权限：录像将无声音且无法使用 AI 语速跟随。"
                 }
@@ -618,7 +618,7 @@ public final class CameraRecorderManager: NSObject, ObservableObject {
         PHPhotoLibrary.requestAuthorization(for: .addOnly) { [weak self] status in
             guard status == .authorized || status == .limited else {
                 DispatchQueue.main.async {
-                    self?.permissionAlertMessage = "未能写入相册：请在系统设置中允许「开拍提词」添加照片。"
+                    self?.permissionAlertMessage = "未能写入相册：请在系统设置中允许「拍浩」添加照片。"
                 }
                 return
             }

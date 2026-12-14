@@ -260,7 +260,10 @@ public struct FloatingPrompterCardView: View {
                 cursorCharOffset: tracker.currentGlobalCharOffset,
                 fontSize: CGFloat(appearance.fontSize),
                 isMirrored: appearance.isMirroredHorizontally,
-                isTrackingActive: tracker.isTrackingActive
+                isTrackingActive: tracker.isTrackingActive,
+                onVisibleCharRangeChanged: { startChar, endChar in
+                    tracker.updateVisibleCharRange(start: startChar, end: endChar)
+                }
             ) { tappedCharOffset in
                 tracker.jumpToCharOffset(tappedCharOffset)
             }

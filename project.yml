@@ -9,8 +9,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.9"
-    MARKETING_VERSION: "3.0.0"
-    CURRENT_PROJECT_VERSION: "6"
+    MARKETING_VERSION: "4.0.0"
+    CURRENT_PROJECT_VERSION: "7"
     IPHONEOS_DEPLOYMENT_TARGET: "16.0"
     TARGETED_DEVICE_FAMILY: "1"
     ENABLE_BITCODE: NO
@@ -28,6 +28,9 @@ targets:
     sources:
       - path: KaipaiPrompter/Sources
       - path: KaipaiPrompter/Resources/Assets.xcassets
+      - path: KaipaiPrompter/Resources/BeautyLUT
+        type: folder
+        buildPhase: resources
       - path: KaipaiPrompter/Resources/SherpaModel
         type: folder
         buildPhase: resources
@@ -38,7 +41,7 @@ targets:
     info:
       path: KaipaiPrompter/Resources/Info.plist
       properties:
-        CFBundleDisplayName: 开拍提词
+        CFBundleDisplayName: 拍浩
         CFBundleName: KaipaiPrompter
         CFBundleExecutable: "$(EXECUTABLE_NAME)"
         CFBundleIdentifier: "$(PRODUCT_BUNDLE_IDENTIFIER)"

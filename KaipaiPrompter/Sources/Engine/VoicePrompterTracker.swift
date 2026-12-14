@@ -183,6 +183,32 @@ public final class VoicePrompterTracker: ObservableObject {
         }
     }
 
+    private var visibleTokenRange: Range<Int>?
+    private var recordingSegmentStartTokenIndex: Int = 0
+
+    /// 对应剪映 setSpeechTrackingRange(start, end)：将当前屏幕可见字符区间同步为对齐滑动窗口，防重复词误跳行
+    public func updateVisibleCharRange(start: Int, end: Int) {
+        guard !aligner.tokens.isEmpty, end >= start else {
+            visibleTokenRange = nil
+            return
+        }
+        let startTok = aligner.tokens.first(where: { $0.charOffset >= start })?.index ?? 0
+        let endTok = aligner.tokens.last(where: { $0.charOffset <= end })?.index ?? (aligner.tokens.count - 1)
+        if endTok >= startTok {
+            visibleTokenRange = startTok..<(endTok + 1)
+        }
+    }
+
+    /// 对应剪映 C2847P6u 分段记录：开录时记录本段起读游标，重录可一键回退
+    public func markRecordingSegmentStart() {
+        recordingSegmentStartTokenIndex = cursorTokenIndex
+    }
+
+    public func rewindToRecordingSegmentStart() {
+        jumpToTokenIndex(recordingSegmentStartTokenIndex)
+        statusHintText = "已回退至本段起始位置"
+    }
+
     /// 供 120Hz 像素滚动视图点击任意文字位置时，直接跳转到该字符对应的 Token 起读
     public func jumpToCharOffset(_ charOffset: Int) {
         guard !aligner.tokens.isEmpty else { return }
@@ -548,7 +574,8 @@ public final class VoicePrompterTracker: ObservableObject {
             recognizedTranscript: transcript,
             currentCursor: cursorTokenIndex,
             elapsedSinceLastMatch: elapsed,
-            allowRedoVoiceCommand: appearance.voiceRedoCommandEnabled
+            allowRedoVoiceCommand: appearance.voiceRedoCommandEnabled,
+            visibleTokenRange: visibleTokenRange
         )
 
         if outcome.triggeredRedoCommand {
