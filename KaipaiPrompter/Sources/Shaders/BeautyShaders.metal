@@ -567,17 +567,17 @@ kernel void jyClarityPrefusionKernel(
     if (gid.x >= w || gid.y >= h) { return; }
 
     constexpr sampler linSampler(coord::normalized, address::clamp_to_edge, filter::linear);
-    float2 step = float2(1.0f / float(w), 1.0f / float(h));
-    float2 uv4 = (float2(gid) + 0.5f) * step;
+    float2 texelStep = float2(1.0f / float(w), 1.0f / float(h));
+    float2 uv4 = (float2(gid) + 0.5f) * texelStep;
 
-    float2 uv0 = uv4 + step * float2(-1.5f, -1.5f);
-    float2 uv1 = uv4 + step * float2( 0.0f, -1.5f);
-    float2 uv2 = uv4 + step * float2( 1.5f, -1.5f);
-    float2 uv3 = uv4 + step * float2(-1.5f,  0.0f);
-    float2 uv5 = uv4 + step * float2( 1.5f,  0.0f);
-    float2 uv6 = uv4 + step * float2(-1.5f,  1.5f);
-    float2 uv7 = uv4 + step * float2( 0.0f,  1.5f);
-    float2 uv8 = uv4 + step * float2( 1.5f,  1.5f);
+    float2 uv0 = uv4 + texelStep * float2(-1.5f, -1.5f);
+    float2 uv1 = uv4 + texelStep * float2( 0.0f, -1.5f);
+    float2 uv2 = uv4 + texelStep * float2( 1.5f, -1.5f);
+    float2 uv3 = uv4 + texelStep * float2(-1.5f,  0.0f);
+    float2 uv5 = uv4 + texelStep * float2( 1.5f,  0.0f);
+    float2 uv6 = uv4 + texelStep * float2(-1.5f,  1.5f);
+    float2 uv7 = uv4 + texelStep * float2( 0.0f,  1.5f);
+    float2 uv8 = uv4 + texelStep * float2( 1.5f,  1.5f);
 
     float a0 = warpedTex.sample(linSampler, uv0).g;
     float a1 = warpedTex.sample(linSampler, uv1).g;
@@ -638,8 +638,8 @@ kernel void jyFinalComposeKernel(
     if (gid.x >= w || gid.y >= h) { return; }
 
     constexpr sampler linSampler(coord::normalized, address::clamp_to_edge, filter::linear);
-    float2 step = float2(1.0f / float(w), 1.0f / float(h));
-    float2 uv = (float2(gid) + 0.5f) * step;
+    float2 texelStep = float2(1.0f / float(w), 1.0f / float(h));
+    float2 uv = (float2(gid) + 0.5f) * texelStep;
 
     float4 oriSample = warpedTex.sample(linSampler, uv);
     float3 oriRGB = oriSample.rgb;
@@ -768,14 +768,14 @@ kernel void jyFinalComposeKernel(
     if (u.clarity > 0.005f) {
         float3 centerVal = currGradTex.sample(linSampler, uv).rgb;
         float avgDiff = 0.04f * centerVal.b;
-        avgDiff += 0.16f * currGradTex.sample(linSampler, uv + step * float2(-1.5f, -1.5f)).b;
-        avgDiff += 0.08f * currGradTex.sample(linSampler, uv + step * float2( 0.0f, -1.5f)).b;
-        avgDiff += 0.16f * currGradTex.sample(linSampler, uv + step * float2( 1.5f, -1.5f)).b;
-        avgDiff += 0.08f * currGradTex.sample(linSampler, uv + step * float2(-1.5f,  0.0f)).b;
-        avgDiff += 0.08f * currGradTex.sample(linSampler, uv + step * float2( 1.5f,  0.0f)).b;
-        avgDiff += 0.16f * currGradTex.sample(linSampler, uv + step * float2(-1.5f,  1.5f)).b;
-        avgDiff += 0.08f * currGradTex.sample(linSampler, uv + step * float2( 0.0f,  1.5f)).b;
-        avgDiff += 0.16f * currGradTex.sample(linSampler, uv + step * float2( 1.5f,  1.5f)).b;
+        avgDiff += 0.16f * currGradTex.sample(linSampler, uv + texelStep * float2(-1.5f, -1.5f)).b;
+        avgDiff += 0.08f * currGradTex.sample(linSampler, uv + texelStep * float2( 0.0f, -1.5f)).b;
+        avgDiff += 0.16f * currGradTex.sample(linSampler, uv + texelStep * float2( 1.5f, -1.5f)).b;
+        avgDiff += 0.08f * currGradTex.sample(linSampler, uv + texelStep * float2(-1.5f,  0.0f)).b;
+        avgDiff += 0.08f * currGradTex.sample(linSampler, uv + texelStep * float2( 1.5f,  0.0f)).b;
+        avgDiff += 0.16f * currGradTex.sample(linSampler, uv + texelStep * float2(-1.5f,  1.5f)).b;
+        avgDiff += 0.08f * currGradTex.sample(linSampler, uv + texelStep * float2( 0.0f,  1.5f)).b;
+        avgDiff += 0.16f * currGradTex.sample(linSampler, uv + texelStep * float2( 1.5f,  1.5f)).b;
 
         float maskRatio = 1.0f - 0.4f * skinMask;
         float lastGrad = (centerVal.r - 0.5f) / 4.0f;

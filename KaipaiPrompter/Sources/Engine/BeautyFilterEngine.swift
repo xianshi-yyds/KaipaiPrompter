@@ -142,6 +142,11 @@ public struct ClarityFrameUniforms {
     public var hasLut: Float = 0.0
     public var pad0: Float = 0.0
     public var pad1: Float = 0.0
+
+    public init(frameIndex: Float = 0.0, hasLut: Float = 0.0) {
+        self.frameIndex = frameIndex
+        self.hasLut = hasLut
+    }
 }
 
 /// 100% 纯原生 Apple Metal 零拷贝多 Pass 剪映原生美颜管线 (v4.0)：

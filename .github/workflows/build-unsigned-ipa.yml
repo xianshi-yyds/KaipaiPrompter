@@ -1,4 +1,4 @@
-name: Build Unsigned IPA (v3.0 旗舰版 · Metal 60fps美颜 + Sherpa流式ASR + 120Hz滚屏)
+name: Build Unsigned IPA (拍浩 v4.0 · 剪映8-Pass美颜 + Sherpa流式ASR + 120Hz滚屏)
 
 on:
   push:
@@ -85,8 +85,8 @@ jobs:
       - name: 7. Publish Direct IPA to GitHub Releases (手机直链下载免解压)
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v3.0.${{ github.run_number }}
-          name: "开拍提词 v3.0.${{ github.run_number }} (Sherpa流式离线中文ASR + 120Hz逐像素滚屏 + Metal 60fps美颜)"
+          tag_name: v4.0.${{ github.run_number }}
+          name: "拍浩 v4.0.${{ github.run_number }} (剪映原生8-Pass美颜 + AI可见区防跳行提词 + 新Logo)"
           body: |
             ### v3.0 旗舰版核心升级
             - **接入 `k2-fsa/sherpa-onnx` 离线流式中文 Zipformer-CTC 模型（21MB int8）**：100~200ms 逐音节实时出字、零 60 秒断流、完全本地离线；设置中可随时切换回苹果原生语音；
