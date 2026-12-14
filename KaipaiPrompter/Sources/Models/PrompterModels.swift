@@ -68,41 +68,82 @@ public enum ColorFilterPreset: String, CaseIterable, Codable, Identifiable, Send
     }
 }
 
-// MARK: - 剪映原生美颜参数（纯 SmoothV12 + EffectFaceMakeup 4x LUT + Clarity + FaceWarpX）
+// MARK: - 开拍原版美白 LUT 风格
+
+public enum KaipaiWhitenStyle: String, CaseIterable, Codable, Identifiable, Sendable {
+    case skinLookup512 = "skin_lookup_table"
+    case ambiance512 = "ambianceSkin512"
+    case tone7Plus = "7+tone"
+    case tune2 = "skinBeautyTune2"
+    case tune3 = "skinBeautyTune3"
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .skinLookup512: return "开拍通透"
+        case .ambiance512: return "开拍氛围"
+        case .tone7Plus: return "7+白皙"
+        case .tune2: return "开拍柔肤"
+        case .tune3: return "开拍质感"
+        }
+    }
+
+    public var is8x8: Bool {
+        switch self {
+        case .skinLookup512, .ambiance512: return true
+        case .tone7Plus, .tune2, .tune3: return false
+        }
+    }
+}
+
+// MARK: - 纯净开拍 4.4.75 原版美颜参数（MTFilter_SkinBeautify + Anatta + 官方 LUT）
 
 public struct BeautyParameters: Codable, Equatable, Sendable {
-    /// 剪映 SmoothV12 高低频磨皮 (0.0 ... 1.0)
+    /// 开拍 MTFilter_SkinBeautify 4x 强光高反差去暗瑕磨皮 (0.0 ... 1.0)
     public var skinSmoothing: Double
-    /// 剪映 SmoothV12 暗斑/痘印 LUT 提亮 (0.0 ... 1.0)
-    public var blemishBrighten: Double
-    /// 剪映 EffectFaceMakeup filter_skin LUT 肤色美白 (0.0 ... 1.0)
+    /// 开拍官方 3D LUT 美白强度 (0.0 ... 1.0)
     public var skinWhitening: Double
-    /// 剪映 EffectFaceMakeup temp_min/max LUT 肤色冷暖 (-1.0 ... +1.0)
+    /// 开拍官方美白 LUT 风格
+    public var whitenStyle: KaipaiWhitenStyle
+    /// 开拍官方 cold_lut / warm_lut 肤色冷暖 (-1.0 ... +1.0)
     public var skinColdWarm: Double
-    /// 剪映 ClarityAndFoundation 防闪烁清晰度 (0.0 ... 1.0)
-    public var clarity: Double
-    /// 剪映 FaceWarpX Catmull-Rom 瘦脸 (0.0 ... 1.0)
+    /// 开拍 MTFilter_SkinBeautify 3x3 高反差立体清晰 (0.0 ... 1.0)
+    public var sharpen: Double
+    /// 开拍 MTFilter_RemovePouchAnatta 去黑眼圈/眼袋 (0.0 ... 1.0)
+    public var removePouch: Double
+    /// 开拍 MTFilter_BrightEyeAnatta 亮眼提神 (0.0 ... 1.0)
+    public var brightEyes: Double
+    /// 开拍 MTFilter_WhiteTeethAnatta TeethWhiteLut 牙齿美白 (0.0 ... 1.0)
+    public var whiteTeeth: Double
+    /// 瘦脸 (0.0 ... 1.0)
     public var faceSlimming: Double
-    /// 剪映 FaceWarpX Catmull-Rom 大眼 (0.0 ... 1.0)
+    /// 大眼 (0.0 ... 1.0)
     public var eyeEnlarging: Double
     /// 总开关（用于长按对比原图）
     public var isEnabled: Bool
 
     public init(
-        skinSmoothing: Double = 0.72,
-        blemishBrighten: Double = 0.70,
-        skinWhitening: Double = 0.50,
-        skinColdWarm: Double = -0.12,
-        clarity: Double = 0.35,
-        faceSlimming: Double = 0.32,
-        eyeEnlarging: Double = 0.20,
+        skinSmoothing: Double = 0.50,
+        skinWhitening: Double = 0.30,
+        whitenStyle: KaipaiWhitenStyle = .skinLookup512,
+        skinColdWarm: Double = 0.0,
+        sharpen: Double = 0.25,
+        removePouch: Double = 0.40,
+        brightEyes: Double = 0.30,
+        whiteTeeth: Double = 0.25,
+        faceSlimming: Double = 0.28,
+        eyeEnlarging: Double = 0.16,
         isEnabled: Bool = true
     ) {
         self.skinSmoothing = skinSmoothing
-        self.blemishBrighten = blemishBrighten
         self.skinWhitening = skinWhitening
+        self.whitenStyle = whitenStyle
         self.skinColdWarm = skinColdWarm
-        self.clarity = clarity
+        self.sharpen = sharpen
+        self.removePouch = removePouch
+        self.brightEyes = brightEyes
+        self.whiteTeeth = whiteTeeth
         self.faceSlimming = faceSlimming
         self.eyeEnlarging = eyeEnlarging
         self.isEnabled = isEnabled
@@ -110,48 +151,60 @@ public struct BeautyParameters: Codable, Equatable, Sendable {
 
     public static let off = BeautyParameters(
         skinSmoothing: 0,
-        blemishBrighten: 0,
         skinWhitening: 0,
+        whitenStyle: .skinLookup512,
         skinColdWarm: 0,
-        clarity: 0,
+        sharpen: 0,
+        removePouch: 0,
+        brightEyes: 0,
+        whiteTeeth: 0,
         faceSlimming: 0,
         eyeEnlarging: 0,
         isEnabled: false
     )
 
-    /// 剪映自然口播（默认）
+    /// 开拍自然（默认）
     public static let naturalDefault = BeautyParameters(
-        skinSmoothing: 0.68,
-        blemishBrighten: 0.68,
-        skinWhitening: 0.48,
-        skinColdWarm: -0.10,
-        clarity: 0.35,
-        faceSlimming: 0.32,
-        eyeEnlarging: 0.20,
-        isEnabled: true
-    )
-
-    /// 剪映奶油冷白
-    public static let goddessPreset = BeautyParameters(
-        skinSmoothing: 0.85,
-        blemishBrighten: 0.85,
-        skinWhitening: 0.70,
-        skinColdWarm: -0.24,
-        clarity: 0.28,
-        faceSlimming: 0.48,
-        eyeEnlarging: 0.34,
-        isEnabled: true
-    )
-
-    /// 剪映质感清晰
-    public static let crispCreatorPreset = BeautyParameters(
-        skinSmoothing: 0.52,
-        blemishBrighten: 0.55,
-        skinWhitening: 0.32,
+        skinSmoothing: 0.50,
+        skinWhitening: 0.30,
+        whitenStyle: .skinLookup512,
         skinColdWarm: 0.0,
-        clarity: 0.48,
-        faceSlimming: 0.24,
-        eyeEnlarging: 0.14,
+        sharpen: 0.25,
+        removePouch: 0.40,
+        brightEyes: 0.30,
+        whiteTeeth: 0.25,
+        faceSlimming: 0.28,
+        eyeEnlarging: 0.16,
+        isEnabled: true
+    )
+
+    /// 开拍透亮
+    public static let goddessPreset = BeautyParameters(
+        skinSmoothing: 0.68,
+        skinWhitening: 0.48,
+        whitenStyle: .ambiance512,
+        skinColdWarm: -0.08,
+        sharpen: 0.30,
+        removePouch: 0.55,
+        brightEyes: 0.40,
+        whiteTeeth: 0.35,
+        faceSlimming: 0.42,
+        eyeEnlarging: 0.28,
+        isEnabled: true
+    )
+
+    /// 开拍清透
+    public static let crispCreatorPreset = BeautyParameters(
+        skinSmoothing: 0.42,
+        skinWhitening: 0.22,
+        whitenStyle: .tone7Plus,
+        skinColdWarm: 0.08,
+        sharpen: 0.40,
+        removePouch: 0.35,
+        brightEyes: 0.35,
+        whiteTeeth: 0.25,
+        faceSlimming: 0.20,
+        eyeEnlarging: 0.12,
         isEnabled: true
     )
 
@@ -160,15 +213,20 @@ public struct BeautyParameters: Codable, Equatable, Sendable {
         return faceSlimming > 0.01
             || eyeEnlarging > 0.01
             || skinSmoothing > 0.01
+            || removePouch > 0.01
+            || brightEyes > 0.01
+            || whiteTeeth > 0.01
     }
 
     public var hasActiveAdjustments: Bool {
         guard isEnabled else { return false }
         return skinSmoothing > 0.01
-            || blemishBrighten > 0.01
             || skinWhitening > 0.01
             || abs(skinColdWarm) > 0.01
-            || clarity > 0.01
+            || sharpen > 0.01
+            || removePouch > 0.01
+            || brightEyes > 0.01
+            || whiteTeeth > 0.01
             || faceSlimming > 0.01
             || eyeEnlarging > 0.01
     }
